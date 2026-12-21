@@ -1890,6 +1890,7 @@ export function setupCalibrate(ctx) {
   ];
   const MODULES = {
     findc: { icon: "🔍", title: "Find the C", sub: "ear · 12 questions", ear: "findc", start: () => startEarModule("findc", "findc") },
+    twelvekeys: { icon: "🔑", title: "12 keys challenge", sub: "Open Studio · round the cycle · 10 min", field: "challenge", start: () => start12Keys() },
     etude: { icon: "📖", title: "Open Studio etude", sub: "one etude until it's clean · 15 min", sessions: true, field: "etude", start: () => startEtude() },
     solo: { icon: "📼", title: "Solo, bar by bar", sub: "1–2 bars a day by ear · loop, slow down · 10 min", sessions: true, field: "solo", start: () => startSolo() },
     language: { icon: "🗣️", title: "Language", sub: "a classic line by ear, through the keys · ~7 min", sessions: true, field: "lick", start: () => startLanguage() },
@@ -1911,7 +1912,7 @@ export function setupCalibrate(ctx) {
     drums: { icon: "🥁", title: "Drums", sub: "metronome + big beats · 20 min", start: () => startDrums() },
     misc: { icon: "🧩", title: "Misc practice", sub: "your pick, your time · optional", optional: true, field: "task", start: () => startMisc() },
   };
-  const DEFAULT_ORDER = ["findc", "language", "solo", "etude", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
+  const DEFAULT_ORDER = ["findc", "language", "solo", "etude", "twelvekeys", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
   // Dec 21 check-in: these were never opened Nov 13 → Dec 20, so they start switched off (once; ⚙︎ Edit turns them back on).
   const PRUNE_1 = ["timekeep", "drums", "evans", "compose", "revisit", "workbook", "earsong", "transcribe"];
   function routineCfg() {
@@ -2174,6 +2175,7 @@ export function setupCalibrate(ctx) {
         <textarea id="jr-note" class="jr-note" placeholder="${cfg.notePh}"></textarea>
       </div>`;
     if (mp) mp.wire();
+    if (cfg.wire) cfg.wire();
     if (cfg.audio) cfg.audio.start();
     wakeOn();
     const knock = () => {                                           // soft and unpitched, like the metronome
@@ -2240,6 +2242,21 @@ export function setupCalibrate(ctx) {
   const startTimekeep = () => startCountdown({ item: "timekeep", icon: "⏱", title: "Big beats", minutes: 5, metKey: "pt.journal.bpm.timekeep", metOn: true, chunks: true, every: 1, keyTip: "improvise in this key",
     top: `<div class="cal-say">Improvise. The click only marks bar 1 — keep the beats in between yourself. When it feels solid, tap to double.</div>`, notePh: "Notes (optional) — tempo, how far you got" });
   // 🥁 Drums (Nov 14): 20 minutes, metronome + the same big-beats doubling.
+  // 🔑 Open Studio 12 keys challenge (Dec 21): 10 fun minutes — the challenge's thing round
+  // the cycle of 4ths from the key of the week; tap each key as you get it.
+  const start12Keys = () => {
+    const CYCLE = [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7], from = KW() ? KW().pc : 0, order = [...CYCLE.slice(CYCLE.indexOf(from)), ...CYCLE.slice(0, CYCLE.indexOf(from))];
+    const got = new Set(), name = (() => { try { return localStorage.getItem("pt.12keys.name") || ""; } catch (_) { return ""; } })();
+    return startCountdown({ item: "twelvekeys", icon: "🔑", title: "12 keys challenge", minutes: 10, metKey: "pt.journal.bpm.twelvekeys", keyTip: "start here, then round the cycle",
+      top: `<input id="tk-name" class="es-in" placeholder="This week's Open Studio challenge — e.g. a lick, a voicing" value="${name.replace(/"/g, "&quot;")}">`,
+      bottom: `<div class="tk-keys">${order.map((pc) => `<button data-tk="${pc}">${PC[pc]}</button>`).join("")}</div><div class="cal-hint" id="tk-n">Tap a key when you've got it there · 0/12</div>`,
+      wire: () => {
+        $("#tk-name").onchange = (e) => { try { localStorage.setItem("pt.12keys.name", e.target.value.trim()); } catch (_) {} };
+        root.querySelectorAll("[data-tk]").forEach((b) => (b.onclick = () => { const pc = +b.dataset.tk; if (got.has(pc)) got.delete(pc); else got.add(pc); b.classList.toggle("on", got.has(pc)); $("#tk-n").textContent = got.size === 12 ? "🎉 All 12 keys!" : `Tap a key when you've got it there · ${got.size}/12`; }));
+      },
+      logExtra: () => ({ challenge: (($("#tk-name") || {}).value || "").trim() || null, keysDone: [...got], nKeys: got.size }),
+      notePh: "Notes (optional) — which keys were hard" });
+  };
   const startDrums = () => startCountdown({ item: "drums", icon: "🥁", title: "Drums", minutes: 20, metKey: "pt.journal.bpm.drums", metOn: true, chunks: true,
     top: `<div class="cal-hint">Groove with the click, then tap ⏱ to stretch it out to bar 1 only — then every 2, 4, 8 bars.</div>`, notePh: "Notes (optional) — grooves, tempos" });
 
