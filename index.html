@@ -431,6 +431,20 @@
     #calibrate .lg-sum { margin: 1rem 0 0.4rem; text-align: left; }
     #calibrate .lg-sum > div { flex-direction: column; gap: 0.15rem; }
     #calibrate .lg-sum > div span { white-space: normal; font-size: 0.8rem; }
+    /* Solo, bar by bar */
+    #calibrate .so .so-play { display: block; margin: 0.8rem auto 0.3rem; min-width: 220px; font-size: 1.25rem; padding: 0.9rem 1.6rem; }
+    #calibrate .so .so-len { opacity: 0.55; font-size: 0.85em; }
+    #calibrate .so .so-turn { font-size: 1.6rem; font-weight: 800; color: #8b5cf6; margin: 0.4rem 0; animation: fadeIn 0.2s ease; }
+    #calibrate .so .so-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.35rem; margin: 0.55rem 0; }
+    #calibrate .so .so-row span, #calibrate .so .so-nudge span { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem; }
+    #calibrate .so .so-row button, #calibrate .so .so-nudge button { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 0.4rem 0.7rem; font-size: 0.85rem; cursor: pointer; }
+    #calibrate .so .so-row button.on { background: #8b5cf6; border-color: #8b5cf6; color: #fff; }
+    #calibrate .so .so-row button:disabled { opacity: 0.4; cursor: default; }
+    #calibrate .so .so-nudge { display: flex; align-items: center; justify-content: center; gap: 0.3rem; flex-wrap: wrap; margin: 0.3rem 0; }
+    #calibrate .so .so-nudge button { padding: 0.25rem 0.7rem; font-size: 0.8rem; }
+    #calibrate .so .so-nudge span:not(:first-child) { margin-left: 0.6rem; }
+    #calibrate .so .so-row button { padding: 0.4rem 0.6rem; }
+    #calibrate .so .so-tips { margin-top: 0.7rem; }
     #calibrate .mind-key { font-size: 0.95rem; margin: 0.6rem 0 0.2rem; text-align: center; }
     #calibrate .mind-key span { opacity: 0.6; }
     #calibrate .mind-notes { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin: 0.8rem 0 1rem; }

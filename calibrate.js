@@ -1889,6 +1889,7 @@ export function setupCalibrate(ctx) {
   ];
   const MODULES = {
     findc: { icon: "🔍", title: "Find the C", sub: "ear · 12 questions", ear: "findc", start: () => startEarModule("findc", "findc") },
+    solo: { icon: "📼", title: "Solo, bar by bar", sub: "1–2 bars a day by ear · loop, slow down · 10 min", sessions: true, field: "solo", start: () => startSolo() },
     language: { icon: "🗣️", title: "Language", sub: "a classic line by ear, through the keys · ~7 min", sessions: true, field: "lick", start: () => startLanguage() },
     wholetone: { icon: "⚪", title: "Whole-tone families", sub: "listen + sing back · ~5 min", start: () => startWholeTone() },
     intervals: { icon: "↕️", title: "Sing intervals", sub: "ear · 12 questions", ear: "isng", start: () => startEarModule("intervals", "isng") },
@@ -1908,7 +1909,7 @@ export function setupCalibrate(ctx) {
     drums: { icon: "🥁", title: "Drums", sub: "metronome + big beats · 20 min", start: () => startDrums() },
     misc: { icon: "🧩", title: "Misc practice", sub: "your pick, your time · optional", optional: true, field: "task", start: () => startMisc() },
   };
-  const DEFAULT_ORDER = ["findc", "language", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
+  const DEFAULT_ORDER = ["findc", "language", "solo", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
   // Dec 21 check-in: these were never opened Nov 13 → Dec 20, so they start switched off (once; ⚙︎ Edit turns them back on).
   const PRUNE_1 = ["timekeep", "drums", "evans", "compose", "revisit", "workbook", "earsong", "transcribe"];
   function routineCfg() {
@@ -2780,6 +2781,145 @@ export function setupCalibrate(ctx) {
         <button class="cal-cta" id="lg-next">▶ Next</button>
       </div>`;
     $("#lg-next").onclick = () => routineNext("language");
+  }
+
+  // ===========================================================================
+  // 📼 SOLO, BAR BY BAR (Dec 21) — one recorded solo, 1–2 bars a day, at the piano.
+  // No tags here: it's time feel. Loop it and play along, slow it down (pitch kept),
+  // "your turn" (it plays the bars, then leaves the same space for you), the left-hand
+  // focus (a low-pass, so the comping and its timing come forward), and "from the top"
+  // to join today's bars onto everything learned so far. His own file, kept on this
+  // device only (pt-clips, id "solo"); where he's got to lives with it.
+  // ===========================================================================
+  async function soloSetup(rec) {
+    const esc = (t) => String(t).replace(/[<&"]/g, (c) => ({ "<": "&lt;", "&": "&amp;", '"': "&quot;" })[c]);
+    let blob = rec ? rec.blob : null, url = blob ? URL.createObjectURL(blob) : "";
+    root.innerHTML = `<div class="cal-stage jr">
+        <div class="cal-top"><button class="cal-x" id="so-x">✕</button><div style="flex:1"></div></div>
+        <div class="cal-kicker">📼 Solo, bar by bar</div>
+        <div class="cal-say">${rec ? "Change the solo" : "Pick a solo to learn — one or two bars a day, until it's in your hands."}</div>
+        <div class="cal-hint">An audio file of the recording (mp3, m4a, wav…). It stays on this device only.</div>
+        <input id="so-name" class="jr-note" style="min-height:0" placeholder="Which solo? e.g. Wynton Kelly — Freddie Freeloader" value="${rec ? esc(rec.name) : ""}">
+        <label class="cal-cta ghost-cta ce-file">📂 ${blob ? "Another file" : "Choose a file"}<input type="file" accept="audio/*,video/mp4" id="so-in" hidden></label>
+        <div id="so-ed" ${blob ? "" : "hidden"}>
+          <audio id="so-a" controls preload="auto" ${url ? `src="${url}"` : ""} style="width:100%"></audio>
+          <div class="cal-hint">Play it and tap where the solo starts (bar 1, beat 1).</div>
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="so-s">⇤ Solo starts here</button><input id="so-st" type="number" step="0.05" min="0" value="${rec ? rec.start : 0}" style="width:5.5rem"></div>
+          <button class="cal-cta" id="so-save">✓ ${rec ? "Save" : "Start learning it"}</button>
+        </div>
+      </div>`;
+    const a = $("#so-a"), st = $("#so-st");
+    const leave = (fn) => { try { a.pause(); } catch (_) {} if (url) URL.revokeObjectURL(url); fn(); };
+    $("#so-x").onclick = () => leave(() => (rec ? startSolo() : enter()));
+    $("#so-in").onchange = (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      if (url) URL.revokeObjectURL(url);
+      blob = f; url = URL.createObjectURL(f); a.src = url; st.value = 0; $("#so-ed").hidden = false;
+      if (!$("#so-name").value.trim()) $("#so-name").value = f.name.replace(/\.[^.]+$/, "");
+    };
+    $("#so-s").onclick = () => { st.value = a.currentTime.toFixed(2); };
+    $("#so-save").onclick = async () => {
+      const name = $("#so-name").value.trim() || "My solo", start = Math.max(0, +st.value || 0);
+      const same = rec && rec.blob === blob;
+      const next = same ? { ...rec, name, start, pos: Math.max(start, rec.pos) } : { id: "solo", blob, fileName: blob.name || "", name, start, pos: start, days: 0, savedAt: Date.now() };
+      try { await CLIPS.put(next); } catch (_) { return toast("Couldn't save the file on this device"); }
+      leave(() => startSolo());
+    };
+  }
+
+  async function startSolo() {
+    abort = false; clearTimers(); run = null;
+    const rec = await CLIPS.get("solo");
+    if (!rec) return soloSetup(null);
+    const today = D.localDate(Date.now());
+    let from = rec.today && rec.today.date === today ? rec.today.from : rec.pos, to = rec.today && rec.today.date === today ? rec.today.to : null;
+    const url = URL.createObjectURL(rec.blob), a = new Audio(url);
+    a.preload = "auto"; a.preservesPitch = a.mozPreservesPitch = a.webkitPreservesPitch = true;
+    let lp = null;
+    try { await Tone.start(); } catch (_) {}
+    try { const ac = Tone.getContext().rawContext, n = ac.createMediaElementSource(a); lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 20000; lp.Q.value = 0.5; n.connect(lp); lp.connect(ac.destination); } catch (_) {}
+    const startedAt = Date.now(), c = clockState();
+    let playing = false, mode = "loop", range = "today", rate = 1, minRate = 1, lh = false, lhOn = false, loops = 0, gapUntil = 0, raf = 0, over = false;
+    const used = new Set();
+    wakeOn();
+    const keep = async () => { try { await CLIPS.put({ ...rec, today: { date: today, from, to } }); } catch (_) {} };
+    const seg = () => [range === "top" ? rec.start : from, to];
+    const stop = () => { playing = false; gapUntil = 0; cancelAnimationFrame(raf); try { a.pause(); } catch (_) {} const b = $("#so-play"); if (b) b.textContent = "▶ Play"; const y = $("#so-turn"); if (y) y.hidden = true; };
+    const tick = () => {
+      if (!playing) return;
+      const [s0, s1] = seg();
+      if (gapUntil) { if (performance.now() >= gapUntil) { gapUntil = 0; $("#so-turn").hidden = true; a.currentTime = s0; a.play().catch(() => {}); } }
+      else if (a.currentTime >= s1 - 0.012 || a.currentTime < s0 - 0.25) {
+        loops++; const n = $("#so-n"); if (n) n.textContent = `${loops} time${loops === 1 ? "" : "s"} through`;
+        if (mode === "answer") { a.pause(); gapUntil = performance.now() + ((s1 - s0) / rate) * 1000 + 350; $("#so-turn").hidden = false; }
+        else a.currentTime = s0;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    const play = () => {
+      if (to == null) return;
+      if (playing) return stop();
+      const [s0] = seg(); a.playbackRate = rate; a.currentTime = s0; playing = true; used.add(`${mode}@${Math.round(rate * 100)}`);
+      a.play().then(() => { const b = $("#so-play"); if (b) b.textContent = "⏸ Stop"; tick(); }).catch(() => { playing = false; toast("Couldn't play the file"); });
+    };
+    const finish = async (how) => {
+      if (over) return; over = true; stop(); endPractice(); document.removeEventListener("keydown", onKey, true); URL.revokeObjectURL(url); savingUI();
+      const sec = Math.round(elapsed(c) / 1000), got = how === "got" && to != null;
+      const next = { ...rec, today: null };
+      if (got) { next.pos = to; next.days = (rec.days || 0) + 1; }
+      else if (how === "again" || how === "skip" || how === "exit") next.today = to != null ? { date: today, from, to } : null;
+      try { await CLIPS.put(next); } catch (_) {}
+      try { await logJournal("solo", { startedAt, activeSec: sec, targetSec: 600, solo: rec.name, fromSec: Math.round(from * 100) / 100, toSec: to != null ? Math.round(to * 100) / 100 : null,
+        learnedSec: Math.round(((got ? to : rec.pos) - rec.start) * 10) / 10, got, loops, minRate, ways: [...used], lh,
+        ...(how === "got" || how === "again" ? { completed: true, skipped: false, exited: false } : ended(how, sec >= 60)) }); } catch (_) {}
+      return how === "exit" ? enter() : routineNext("solo");
+    };
+    const onKey = (e) => { if (e.code === "Space" && !/INPUT|TEXTAREA/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); play(); } };
+    document.addEventListener("keydown", onKey, true);
+
+    const render = () => {
+      const learned = rec.pos - rec.start, chunk = to != null ? to - from : 0;
+      root.innerHTML = `<div class="cal-stage jr so">
+          <div class="cal-top"><button class="cal-x" id="jr-x">✕</button><div style="flex:1"></div><div class="cal-step" id="jr-clock">${fmt(elapsed(c))}</div></div>
+          <div class="cal-kicker">📼 Solo, bar by bar · day ${(rec.days || 0) + 1}</div>
+          <div class="cal-title2">${String(rec.name).replace(/</g, "&lt;")}</div>
+          <div class="cal-hint">${learned > 0.5 ? `${secs(learned)} learned so far` : "Starting at bar 1"} · <a href="#" id="so-edit">change solo</a></div>
+          ${to == null ? `
+            <div class="cal-say">Find today's 1–2 bars</div>
+            <div class="cal-hint">It plays from where you left off (${secs(from)}). Tap <b>End here</b> on the downbeat after bar 2 — or after bar 1 if it's dense.</div>
+            <div class="jr-ctl"><button class="cal-cta" id="so-from">▶ From ${secs(from)}</button><button class="cal-cta" id="so-end">End here ⇥</button></div>
+            <div class="so-nudge"><span>start</span><button data-n="from,-0.1">−0.1 s</button><button data-n="from,0.1">+0.1 s</button></div>` : `
+            <div class="cal-say">${secs(from)} → ${secs(to)} <span class="so-len">(${chunk.toFixed(1)} s)</span></div>
+            <div class="so-nudge"><span>start</span><button data-n="from,-0.05">−</button><button data-n="from,0.05">+</button><span>end</span><button data-n="to,-0.05">−</button><button data-n="to,0.05">+</button><button id="so-re">re-mark</button></div>
+            <button class="cal-cta so-play" id="so-play">${playing ? "⏸ Stop" : "▶ Play"}</button>
+            <div class="so-turn" id="so-turn" hidden>🎹 Your turn</div>
+            <div class="cal-hint" id="so-n">${loops ? `${loops} times through` : "space = play / stop"}</div>
+            <div class="so-row"><span>Mode</span>${[["loop", "🔁 Loop · play along"], ["answer", "↔ Your turn"]].map(([k, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}">${t}</button>`).join("")}</div>
+            <div class="so-row"><span>Speed %</span>${[0.5, 0.6, 0.7, 0.8, 0.9, 1].map((r) => `<button data-rate="${r}" class="${rate === r ? "on" : ""}">${Math.round(r * 100)}</button>`).join("")}</div>
+            <div class="so-row"><span>Play</span>${[["today", "Today's bars"], ["top", "From the top"]].map(([k, t]) => `<button data-range="${k}" class="${range === k ? "on" : ""}"${k === "top" && learned < 0.5 ? " disabled" : ""}>${t}</button>`).join("")}<button id="so-lh" class="${lhOn ? "on" : ""}">🎚 Left hand</button></div>
+            <div class="cal-hint so-tips">Slow first, until every note sits; then up the speed. Copy where each note lands, how long it rings, how hard. Left hand: hear where the comping lands, the length of each chord, against the line. Then turn it off and play it with no recording.</div>
+            <div class="jr-ctl"><button class="cal-cta" id="so-got">✓ Got it</button><button class="cal-cta ghost-cta" id="so-again">↻ Again tomorrow</button></div>
+            <div class="cal-hint">Got it = the next bars tomorrow · Again = these same bars</div>`}
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>
+        </div>`;
+      $("#jr-x").onclick = () => finish("exit"); $("#jr-skip").onclick = () => finish("skip");
+      $("#so-edit").onclick = (e) => { e.preventDefault(); stop(); over = true; endPractice(); document.removeEventListener("keydown", onKey, true); URL.revokeObjectURL(url); soloSetup(rec); };
+      root.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => { const [k, d] = b.dataset.n.split(","); if (k === "from") from = Math.max(rec.start, Math.min((to ?? 1e9) - 0.3, from + +d)); else to = Math.max(from + 0.3, Math.min(a.duration || 1e9, to + +d)); keep(); render(); }));
+      if (to == null) {
+        $("#so-from").onclick = () => { a.playbackRate = 1; a.currentTime = from; a.play().catch(() => {}); };
+        $("#so-end").onclick = () => { if (a.paused || a.currentTime < from + 0.3) return toast("Play it, then tap on the downbeat"); to = a.currentTime; a.pause(); keep(); render(); };
+        return;
+      }
+      $("#so-play").onclick = play;
+      $("#so-re").onclick = () => { stop(); to = null; keep(); render(); };
+      root.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => { mode = b.dataset.mode; if (playing) { stop(); play(); } render(); }));
+      root.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => { rate = +b.dataset.rate; minRate = Math.min(minRate, rate); a.playbackRate = rate; if (playing) used.add(`${mode}@${Math.round(rate * 100)}`); render(); }));
+      root.querySelectorAll("[data-range]").forEach((b) => (b.onclick = () => { range = b.dataset.range; if (playing) { stop(); play(); } render(); }));
+      $("#so-lh").onclick = () => { lhOn = !lhOn; if (lhOn) lh = true; if (lp) lp.frequency.value = lhOn ? 650 : 20000; $("#so-lh").classList.toggle("on", lhOn); };
+      $("#so-got").onclick = () => finish("got"); $("#so-again").onclick = () => finish("again");
+    };
+    render();
+    practiceTimer = setInterval(() => { const el = $("#jr-clock"); if (el) el.textContent = fmt(elapsed(c)); }, 1000);
   }
 
   // Libraries of things practised over several sessions (songs, jazz tunes, misc
