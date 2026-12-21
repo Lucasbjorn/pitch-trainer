@@ -2801,106 +2801,187 @@ export function setupCalibrate(ctx) {
 
   // ===========================================================================
   // 📼 SOLO, BAR BY BAR (Dec 21) — one recorded solo, 1–2 bars a day, at the piano.
-  // No tags here: it's time feel. Loop it and play along, slow it down (pitch kept),
-  // "your turn" (it plays the bars, then leaves the same space for you), the left-hand
-  // focus (a low-pass, so the comping and its timing come forward), and "from the top"
-  // to join today's bars onto everything learned so far. His own file, kept on this
-  // device only (pt-clips, id "solo"); where he's got to lives with it.
+  // No tags here: it's time feel. Loop it and play along, slow it down, "your turn" (it
+  // plays the bars, then leaves the same space for you), "from the top" to join today's
+  // bars onto everything learned so far, and — for files — the left-hand focus (a
+  // low-pass, so the comping and its timing come forward). The solo is either his own
+  // file (kept on this device only) or a YouTube link, played in YouTube's own embedded
+  // player (nothing is downloaded). Where he's got to lives with it (pt-clips, id "solo").
   // ===========================================================================
+  let ytApi = null;
+  function ytReady() {
+    if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+    return ytApi || (ytApi = new Promise((res, rej) => {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { if (prev) { try { prev(); } catch (_) {} } res(window.YT); };
+      const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; s.onerror = () => { ytApi = null; rej(new Error("yt")); };
+      document.head.appendChild(s);
+      setTimeout(() => { if (!(window.YT && window.YT.Player)) { ytApi = null; rej(new Error("timeout")); } }, 12000);
+    }));
+  }
+  // youtu.be/ID, watch?v=ID, shorts/ID, embed/ID, live/ID (and a t= / start= time)
+  function ytLink(s) {
+    s = String(s || "").trim();
+    const m = s.match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/|v\/))([\w-]{11})/) || s.match(/^([\w-]{11})$/);
+    if (!m) return null;
+    const t = s.match(/[?&#](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)s?(?:&|$)/);
+    return { id: m[1], t: t ? +(t[1] || 0) * 3600 + +(t[2] || 0) * 60 + +t[3] : 0 };
+  }
+  // One interface over a file (<audio>: pitch kept when slowed, filterable) or a YouTube
+  // video (its speeds; its sound can't be filtered). time() is smoothed for YouTube,
+  // whose clock only ticks a few times a second.
+  async function soloPlayer(src, host) {
+    if (src.yt) {
+      const YT = await ytReady();
+      host.innerHTML = `<div class="so-ytbox"><div id="so-yt"></div></div>`; host.hidden = false;
+      let p, onErr = null, lt = -1, lat = 0;
+      await new Promise((res, rej) => {
+        p = new YT.Player("so-yt", { videoId: src.yt, width: "100%", height: "100%", playerVars: { playsinline: 1, rel: 0, start: Math.floor(src.start || 0) },
+          events: { onReady: () => res(), onError: (e) => { if (onErr) onErr(e.data); else rej(new Error("yt" + e.data)); } } });
+        setTimeout(() => rej(new Error("timeout")), 15000);
+      });
+      const playing = () => { try { return p.getPlayerState() === 1; } catch (_) { return false; } };
+      return { yt: true, lowpass: null,
+        play: () => { p.playVideo(); return Promise.resolve(); }, pause: () => p.pauseVideo(), seek: (t) => { p.seekTo(t, true); lt = t; lat = performance.now(); },
+        time: () => { const t = p.getCurrentTime() || 0, now = performance.now(); if (t !== lt) { lt = t; lat = now; } return playing() ? lt + ((now - lat) / 1000) * (p.getPlaybackRate() || 1) : lt; },
+        paused: () => !playing(), setRate: (r) => p.setPlaybackRate(r), duration: () => p.getDuration() || 0, title: () => { try { return p.getVideoData().title || ""; } catch (_) { return ""; } },
+        rates: () => { try { return (p.getAvailablePlaybackRates() || [1]).filter((r) => r >= 0.25 && r <= 1); } catch (_) { return [0.5, 0.75, 1]; } },
+        set onError(f) { onErr = f; }, destroy: () => { try { p.destroy(); } catch (_) {} host.innerHTML = ""; } };
+    }
+    const url = URL.createObjectURL(src.blob), a = new Audio(url);
+    a.preload = "auto"; a.preservesPitch = a.mozPreservesPitch = a.webkitPreservesPitch = true;
+    let lp = null;
+    try { await Tone.start(); } catch (_) {}
+    try { const ac = Tone.getContext().rawContext, n = ac.createMediaElementSource(a); lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 20000; lp.Q.value = 0.5; n.connect(lp); lp.connect(ac.destination); } catch (_) {}
+    return { yt: false, lowpass: lp, play: () => a.play(), pause: () => a.pause(), seek: (t) => { a.currentTime = t; }, time: () => a.currentTime, paused: () => a.paused,
+      setRate: (r) => { a.playbackRate = r; }, duration: () => a.duration || 0, title: () => "", rates: () => [0.5, 0.6, 0.7, 0.8, 0.9, 1], set onError(f) {},
+      destroy: () => { try { a.pause(); } catch (_) {} URL.revokeObjectURL(url); } };
+  }
+
   async function soloSetup(rec) {
     const esc = (t) => String(t).replace(/[<&"]/g, (c) => ({ "<": "&lt;", "&": "&amp;", '"': "&quot;" })[c]);
-    let blob = rec ? rec.blob : null, url = blob ? URL.createObjectURL(blob) : "";
-    root.innerHTML = `<div class="cal-stage jr">
+    let src = rec ? (rec.yt ? { yt: rec.yt, url: rec.url, start: rec.start } : { blob: rec.blob, start: rec.start }) : null, pl = null, busy = 0;
+    root.innerHTML = `<div class="cal-stage jr so">
         <div class="cal-top"><button class="cal-x" id="so-x">✕</button><div style="flex:1"></div></div>
         <div class="cal-kicker">📼 Solo, bar by bar</div>
         <div class="cal-say">${rec ? "Change the solo" : "Pick a solo to learn — one or two bars a day, until it's in your hands."}</div>
-        <div class="cal-hint">An audio file of the recording (mp3, m4a, wav…). It stays on this device only.</div>
-        <input id="so-name" class="jr-note" style="min-height:0" placeholder="Which solo? e.g. Wynton Kelly — Freddie Freeloader" value="${rec ? esc(rec.name) : ""}">
-        <label class="cal-cta ghost-cta ce-file">📂 ${blob ? "Another file" : "Choose a file"}<input type="file" accept="audio/*,video/mp4" id="so-in" hidden></label>
-        <div id="so-ed" ${blob ? "" : "hidden"}>
-          <audio id="so-a" controls preload="auto" ${url ? `src="${url}"` : ""} style="width:100%"></audio>
+        <input id="so-url" class="jr-note" style="min-height:0" placeholder="Paste a YouTube link" value="${rec && rec.yt ? esc(rec.url || `https://youtu.be/${rec.yt}`) : ""}">
+        <div class="cal-hint">— or —</div>
+        <label class="cal-cta ghost-cta ce-file">📂 An audio file<input type="file" accept="audio/*,video/mp4" id="so-in" hidden></label>
+        <div class="cal-hint">A file stays on this device only, and can use the left-hand focus. A YouTube link plays in YouTube's own player.</div>
+        <div id="so-ed" hidden>
+          <div id="so-vid" hidden></div>
+          <audio id="so-a" controls preload="auto" hidden style="width:100%"></audio>
+          <input id="so-name" class="jr-note" style="min-height:0" placeholder="Which solo? e.g. Wynton Kelly — Freddie Freeloader" value="${rec ? esc(rec.name) : ""}">
           <div class="cal-hint">Play it and tap where the solo starts (bar 1, beat 1).</div>
           <div class="jr-ctl"><button class="cal-cta ghost-cta" id="so-s">⇤ Solo starts here</button><input id="so-st" type="number" step="0.05" min="0" value="${rec ? rec.start : 0}" style="width:5.5rem"></div>
           <button class="cal-cta" id="so-save">✓ ${rec ? "Save" : "Start learning it"}</button>
         </div>
       </div>`;
-    const a = $("#so-a"), st = $("#so-st");
-    const leave = (fn) => { try { a.pause(); } catch (_) {} if (url) URL.revokeObjectURL(url); fn(); };
+    const a = $("#so-a"), st = $("#so-st"), nm = $("#so-name");
+    const show = async () => {
+      const my = ++busy;
+      if (pl) { pl.destroy(); pl = null; }
+      $("#so-ed").hidden = false;
+      if (src.blob) { $("#so-vid").hidden = true; a.hidden = false; if (a.dataset.u) URL.revokeObjectURL(a.dataset.u); a.dataset.u = URL.createObjectURL(src.blob); a.src = a.dataset.u; return; }
+      a.hidden = true; try { a.pause(); } catch (_) {}
+      try {
+        const p = await soloPlayer(src, $("#so-vid")); if (my !== busy) return p.destroy();
+        pl = p; pl.onError = () => toast("This video won't play outside YouTube — try another upload of it");
+        setTimeout(() => { if (pl === p && !nm.value.trim()) nm.value = p.title(); }, 1500);
+      } catch (_) { toast("Couldn't load YouTube — check the link or the connection"); }
+    };
+    const leave = (fn) => { busy++; if (pl) pl.destroy(); try { a.pause(); } catch (_) {} if (a.dataset.u) URL.revokeObjectURL(a.dataset.u); fn(); };
     $("#so-x").onclick = () => leave(() => (rec ? startSolo() : enter()));
+    const fromUrl = () => {
+      const y = ytLink($("#so-url").value); if (!y) { if ($("#so-url").value.trim()) toast("That doesn't look like a YouTube link"); return; }
+      if (src && src.yt === y.id) return;
+      src = { yt: y.id, url: $("#so-url").value.trim(), start: y.t }; st.value = y.t; nm.value = ""; show();
+    };
+    $("#so-url").onchange = fromUrl; $("#so-url").onpaste = () => setTimeout(fromUrl, 0);
     $("#so-in").onchange = (e) => {
       const f = e.target.files && e.target.files[0]; if (!f) return;
-      if (url) URL.revokeObjectURL(url);
-      blob = f; url = URL.createObjectURL(f); a.src = url; st.value = 0; $("#so-ed").hidden = false;
-      if (!$("#so-name").value.trim()) $("#so-name").value = f.name.replace(/\.[^.]+$/, "");
+      src = { blob: f, start: 0 }; st.value = 0; $("#so-url").value = ""; nm.value = f.name.replace(/\.[^.]+$/, ""); show();
     };
-    $("#so-s").onclick = () => { st.value = a.currentTime.toFixed(2); };
+    $("#so-s").onclick = () => { st.value = (src && src.yt ? (pl ? pl.time() : 0) : a.currentTime).toFixed(2); };
     $("#so-save").onclick = async () => {
-      const name = $("#so-name").value.trim() || "My solo", start = Math.max(0, +st.value || 0);
-      const same = rec && rec.blob === blob;
-      const next = same ? { ...rec, name, start, pos: Math.max(start, rec.pos) } : { id: "solo", blob, fileName: blob.name || "", name, start, pos: start, days: 0, savedAt: Date.now() };
-      try { await CLIPS.put(next); } catch (_) { return toast("Couldn't save the file on this device"); }
+      if (!src) return toast("Paste a link or pick a file first");
+      const name = nm.value.trim() || "My solo", start = Math.max(0, +st.value || 0);
+      const same = rec && (src.yt ? rec.yt === src.yt : rec.blob === src.blob);
+      const next = same ? { ...rec, name, start, pos: Math.max(start, rec.pos), url: src.url || rec.url }
+        : { id: "solo", ...(src.yt ? { yt: src.yt, url: src.url } : { blob: src.blob, fileName: src.blob.name || "" }), name, start, pos: start, days: 0, savedAt: Date.now() };
+      try { await CLIPS.put(next); } catch (_) { return toast("Couldn't save it on this device"); }
       leave(() => startSolo());
     };
+    if (src) show();
   }
 
   async function startSolo() {
     abort = false; clearTimers(); run = null;
     const rec = await CLIPS.get("solo");
-    if (!rec) return soloSetup(null);
+    if (!rec || !(rec.yt || rec.blob)) return soloSetup(null);
     const today = D.localDate(Date.now());
     let from = rec.today && rec.today.date === today ? rec.today.from : rec.pos, to = rec.today && rec.today.date === today ? rec.today.to : null;
-    const url = URL.createObjectURL(rec.blob), a = new Audio(url);
-    a.preload = "auto"; a.preservesPitch = a.mozPreservesPitch = a.webkitPreservesPitch = true;
-    let lp = null;
-    try { await Tone.start(); } catch (_) {}
-    try { const ac = Tone.getContext().rawContext, n = ac.createMediaElementSource(a); lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 20000; lp.Q.value = 0.5; n.connect(lp); lp.connect(ac.destination); } catch (_) {}
     const startedAt = Date.now(), c = clockState();
-    let playing = false, mode = "loop", range = "today", rate = 1, minRate = 1, lh = false, lhOn = false, loops = 0, gapUntil = 0, raf = 0, over = false;
+    let playing = false, mode = "loop", range = "today", rate = 1, minRate = 1, lh = false, lhOn = false, loops = 0, gapUntil = 0, seekAt = 0, raf = 0, over = false, pl = null;
     const used = new Set();
+    root.innerHTML = `<div class="cal-stage jr so"><div id="so-head"></div><div id="so-vid" hidden></div><div id="so-ui"><div class="cal-hint">Loading…</div></div></div>`;
+    const quit = () => { over = true; stop(); endPractice(); document.removeEventListener("keydown", onKey, true); if (pl) pl.destroy(); };
+    const head = () => {
+      const learned = rec.pos - rec.start;
+      $("#so-head").innerHTML = `<div class="cal-top"><button class="cal-x" id="jr-x">✕</button><div style="flex:1"></div><div class="cal-step" id="jr-clock">${fmt(elapsed(c))}</div></div>
+        <div class="cal-kicker">📼 Solo, bar by bar · day ${(rec.days || 0) + 1}</div>
+        <div class="cal-title2">${String(rec.name).replace(/</g, "&lt;")}</div>
+        <div class="cal-hint">${learned > 0.5 ? `${secs(learned)} learned so far` : "Starting at bar 1"} · <a href="#" id="so-edit">change solo</a></div>`;
+      $("#jr-x").onclick = () => finish("exit");
+      $("#so-edit").onclick = (e) => { e.preventDefault(); quit(); soloSetup(rec); };
+    };
+    head();
+    try { pl = await soloPlayer(rec, $("#so-vid")); }
+    catch (_) { $("#so-ui").innerHTML = `<div class="cal-say">Couldn't load ${rec.yt ? "the YouTube video" : "the file"}.</div><div class="cal-hint">${rec.yt ? "Check the connection, or " : ""}<a href="#" id="so-ch">change the solo</a>.</div><div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>`; $("#so-ch").onclick = (e) => { e.preventDefault(); quit(); soloSetup(rec); }; $("#jr-skip").onclick = () => finish("skip"); return; }
+    pl.onError = () => toast("This video won't play outside YouTube — change the solo to another upload");
+    const RATES = pl.rates(); if (!RATES.includes(1)) RATES.push(1);
     wakeOn();
     const keep = async () => { try { await CLIPS.put({ ...rec, today: { date: today, from, to } }); } catch (_) {} };
     const seg = () => [range === "top" ? rec.start : from, to];
-    const stop = () => { playing = false; gapUntil = 0; cancelAnimationFrame(raf); try { a.pause(); } catch (_) {} const b = $("#so-play"); if (b) b.textContent = "▶ Play"; const y = $("#so-turn"); if (y) y.hidden = true; };
+    const seek = (t) => { pl.seek(t); seekAt = performance.now(); };
+    function stop() { playing = false; gapUntil = 0; cancelAnimationFrame(raf); try { pl && pl.pause(); } catch (_) {} const b = $("#so-play"); if (b) b.textContent = "▶ Play"; const y = $("#so-turn"); if (y) y.hidden = true; }
     const tick = () => {
       if (!playing) return;
-      const [s0, s1] = seg();
-      if (gapUntil) { if (performance.now() >= gapUntil) { gapUntil = 0; $("#so-turn").hidden = true; a.currentTime = s0; a.play().catch(() => {}); } }
-      else if (a.currentTime >= s1 - 0.012 || a.currentTime < s0 - 0.25) {
+      const [s0, s1] = seg(), now = performance.now(), t = pl.time();
+      if (gapUntil) { if (now >= gapUntil) { gapUntil = 0; $("#so-turn").hidden = true; seek(s0); pl.play().catch(() => {}); } }
+      else if (now - seekAt > 400 && (t >= s1 - 0.012 || t < s0 - 0.25)) {
         loops++; const n = $("#so-n"); if (n) n.textContent = `${loops} time${loops === 1 ? "" : "s"} through`;
-        if (mode === "answer") { a.pause(); gapUntil = performance.now() + ((s1 - s0) / rate) * 1000 + 350; $("#so-turn").hidden = false; }
-        else a.currentTime = s0;
+        if (mode === "answer") { pl.pause(); gapUntil = now + ((s1 - s0) / rate) * 1000 + 350; $("#so-turn").hidden = false; }
+        else seek(s0);
       }
       raf = requestAnimationFrame(tick);
     };
     const play = () => {
       if (to == null) return;
       if (playing) return stop();
-      const [s0] = seg(); a.playbackRate = rate; a.currentTime = s0; playing = true; used.add(`${mode}@${Math.round(rate * 100)}`);
-      a.play().then(() => { const b = $("#so-play"); if (b) b.textContent = "⏸ Stop"; tick(); }).catch(() => { playing = false; toast("Couldn't play the file"); });
+      const [s0] = seg(); pl.setRate(rate); seek(s0); playing = true; used.add(`${mode}@${Math.round(rate * 100)}`);
+      pl.play().then(() => { const b = $("#so-play"); if (b) b.textContent = "⏸ Stop"; tick(); }).catch(() => { playing = false; toast("Couldn't play it"); });
     };
-    const finish = async (how) => {
-      if (over) return; over = true; stop(); endPractice(); document.removeEventListener("keydown", onKey, true); URL.revokeObjectURL(url); savingUI();
+    async function finish(how) {
+      if (over) return; quit(); savingUI();
       const sec = Math.round(elapsed(c) / 1000), got = how === "got" && to != null;
       const next = { ...rec, today: null };
       if (got) { next.pos = to; next.days = (rec.days || 0) + 1; }
-      else if (how === "again" || how === "skip" || how === "exit") next.today = to != null ? { date: today, from, to } : null;
+      else next.today = to != null ? { date: today, from, to } : null;
       try { await CLIPS.put(next); } catch (_) {}
-      try { await logJournal("solo", { startedAt, activeSec: sec, targetSec: 600, solo: rec.name, fromSec: Math.round(from * 100) / 100, toSec: to != null ? Math.round(to * 100) / 100 : null,
+      try { await logJournal("solo", { startedAt, activeSec: sec, targetSec: 600, solo: rec.name, source: rec.yt ? "youtube" : "file", ...(rec.yt ? { yt: rec.yt } : {}),
+        fromSec: Math.round(from * 100) / 100, toSec: to != null ? Math.round(to * 100) / 100 : null,
         learnedSec: Math.round(((got ? to : rec.pos) - rec.start) * 10) / 10, got, loops, minRate, ways: [...used], lh,
         ...(how === "got" || how === "again" ? { completed: true, skipped: false, exited: false } : ended(how, sec >= 60)) }); } catch (_) {}
       return how === "exit" ? enter() : routineNext("solo");
-    };
+    }
     const onKey = (e) => { if (e.code === "Space" && !/INPUT|TEXTAREA/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); play(); } };
     document.addEventListener("keydown", onKey, true);
 
     const render = () => {
       const learned = rec.pos - rec.start, chunk = to != null ? to - from : 0;
-      root.innerHTML = `<div class="cal-stage jr so">
-          <div class="cal-top"><button class="cal-x" id="jr-x">✕</button><div style="flex:1"></div><div class="cal-step" id="jr-clock">${fmt(elapsed(c))}</div></div>
-          <div class="cal-kicker">📼 Solo, bar by bar · day ${(rec.days || 0) + 1}</div>
-          <div class="cal-title2">${String(rec.name).replace(/</g, "&lt;")}</div>
-          <div class="cal-hint">${learned > 0.5 ? `${secs(learned)} learned so far` : "Starting at bar 1"} · <a href="#" id="so-edit">change solo</a></div>
-          ${to == null ? `
+      $("#so-ui").innerHTML = `${to == null ? `
             <div class="cal-say">Find today's 1–2 bars</div>
             <div class="cal-hint">It plays from where you left off (${secs(from)}). Tap <b>End here</b> on the downbeat after bar 2 — or after bar 1 if it's dense.</div>
             <div class="jr-ctl"><button class="cal-cta" id="so-from">▶ From ${secs(from)}</button><button class="cal-cta" id="so-end">End here ⇥</button></div>
@@ -2911,27 +2992,25 @@ export function setupCalibrate(ctx) {
             <div class="so-turn" id="so-turn" hidden>🎹 Your turn</div>
             <div class="cal-hint" id="so-n">${loops ? `${loops} times through` : "space = play / stop"}</div>
             <div class="so-row"><span>Mode</span>${[["loop", "🔁 Loop · play along"], ["answer", "↔ Your turn"]].map(([k, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}">${t}</button>`).join("")}</div>
-            <div class="so-row"><span>Speed %</span>${[0.5, 0.6, 0.7, 0.8, 0.9, 1].map((r) => `<button data-rate="${r}" class="${rate === r ? "on" : ""}">${Math.round(r * 100)}</button>`).join("")}</div>
-            <div class="so-row"><span>Play</span>${[["today", "Today's bars"], ["top", "From the top"]].map(([k, t]) => `<button data-range="${k}" class="${range === k ? "on" : ""}"${k === "top" && learned < 0.5 ? " disabled" : ""}>${t}</button>`).join("")}<button id="so-lh" class="${lhOn ? "on" : ""}">🎚 Left hand</button></div>
-            <div class="cal-hint so-tips">Slow first, until every note sits; then up the speed. Copy where each note lands, how long it rings, how hard. Left hand: hear where the comping lands, the length of each chord, against the line. Then turn it off and play it with no recording.</div>
+            <div class="so-row"><span>Speed %</span>${RATES.map((r) => `<button data-rate="${r}" class="${rate === r ? "on" : ""}">${Math.round(r * 100)}</button>`).join("")}</div>
+            <div class="so-row"><span>Play</span>${[["today", "Today's bars"], ["top", "From the top"]].map(([k, t]) => `<button data-range="${k}" class="${range === k ? "on" : ""}"${k === "top" && learned < 0.5 ? " disabled" : ""}>${t}</button>`).join("")}${pl.lowpass ? `<button id="so-lh" class="${lhOn ? "on" : ""}">🎚 Left hand</button>` : ""}</div>
+            <div class="cal-hint so-tips">Slow first, until every note sits; then up the speed. Copy where each note lands, how long it rings, how hard. Left hand: hear where the comping lands, the length of each chord, against the line. Then stop it and play the bars with no recording.</div>
             <div class="jr-ctl"><button class="cal-cta" id="so-got">✓ Got it</button><button class="cal-cta ghost-cta" id="so-again">↻ Again tomorrow</button></div>
             <div class="cal-hint">Got it = the next bars tomorrow · Again = these same bars</div>`}
-          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>
-        </div>`;
-      $("#jr-x").onclick = () => finish("exit"); $("#jr-skip").onclick = () => finish("skip");
-      $("#so-edit").onclick = (e) => { e.preventDefault(); stop(); over = true; endPractice(); document.removeEventListener("keydown", onKey, true); URL.revokeObjectURL(url); soloSetup(rec); };
-      root.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => { const [k, d] = b.dataset.n.split(","); if (k === "from") from = Math.max(rec.start, Math.min((to ?? 1e9) - 0.3, from + +d)); else to = Math.max(from + 0.3, Math.min(a.duration || 1e9, to + +d)); keep(); render(); }));
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>`;
+      $("#jr-skip").onclick = () => finish("skip");
+      root.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => { const [k, d] = b.dataset.n.split(","); if (k === "from") from = Math.max(rec.start, Math.min((to ?? 1e9) - 0.3, from + +d)); else to = Math.max(from + 0.3, Math.min(pl.duration() || 1e9, to + +d)); keep(); render(); }));
       if (to == null) {
-        $("#so-from").onclick = () => { a.playbackRate = 1; a.currentTime = from; a.play().catch(() => {}); };
-        $("#so-end").onclick = () => { if (a.paused || a.currentTime < from + 0.3) return toast("Play it, then tap on the downbeat"); to = a.currentTime; a.pause(); keep(); render(); };
+        $("#so-from").onclick = () => { pl.setRate(1); seek(from); pl.play().catch(() => {}); };
+        $("#so-end").onclick = () => { const t = pl.time(); if (pl.paused() || t < from + 0.3) return toast("Play it, then tap on the downbeat"); to = t; pl.pause(); keep(); render(); };
         return;
       }
       $("#so-play").onclick = play;
       $("#so-re").onclick = () => { stop(); to = null; keep(); render(); };
       root.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => { mode = b.dataset.mode; if (playing) { stop(); play(); } render(); }));
-      root.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => { rate = +b.dataset.rate; minRate = Math.min(minRate, rate); a.playbackRate = rate; if (playing) used.add(`${mode}@${Math.round(rate * 100)}`); render(); }));
+      root.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => { rate = +b.dataset.rate; minRate = Math.min(minRate, rate); pl.setRate(rate); if (playing) used.add(`${mode}@${Math.round(rate * 100)}`); render(); }));
       root.querySelectorAll("[data-range]").forEach((b) => (b.onclick = () => { range = b.dataset.range; if (playing) { stop(); play(); } render(); }));
-      $("#so-lh").onclick = () => { lhOn = !lhOn; if (lhOn) lh = true; if (lp) lp.frequency.value = lhOn ? 650 : 20000; $("#so-lh").classList.toggle("on", lhOn); };
+      const lhb = $("#so-lh"); if (lhb) lhb.onclick = () => { lhOn = !lhOn; if (lhOn) lh = true; pl.lowpass.frequency.value = lhOn ? 650 : 20000; lhb.classList.toggle("on", lhOn); };
       $("#so-got").onclick = () => finish("got"); $("#so-again").onclick = () => finish("again");
     };
     render();
