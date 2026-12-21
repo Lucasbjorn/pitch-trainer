@@ -1924,7 +1924,23 @@ export function setupCalibrate(ctx) {
     return { order, off: new Set((c && c.off) || []) };
   }
   const saveRoutineCfg = (c) => { try { localStorage.setItem("pt.routine.cfg", JSON.stringify({ order: c.order, off: [...c.off] })); } catch (_) {} };
-  const routine = () => { const c = routineCfg(); return [...FIXED, ...c.order.filter((k) => !c.off.has(k)).map((k) => ({ key: k, ...MODULES[k] }))]; };
+  // 🎲 Every 3rd day, one of the switched-off never-tried modules comes up right after the
+  // calibration, a different one each time (he asked to try them once in a while, Dec 21).
+  // ⚙︎ Edit switches it on for good; one ⏭ passes it.
+  function tryToday(c, day = D.localDate(Date.now())) {
+    if (window.__calNoTry) return null;                              // older tests pin the routine
+    let pool = null; try { pool = JSON.parse(localStorage.getItem("pt.try.pool")); } catch (_) {}
+    if (!Array.isArray(pool)) { pool = PRUNE_1.filter((k) => c.off.has(k)); try { localStorage.setItem("pt.try.pool", JSON.stringify(pool)); } catch (_) {} }
+    pool = pool.filter((k) => c.off.has(k) && MODULES[k]);
+    const n = Math.floor(Date.parse(day + "T12:00:00") / 86400000);
+    return pool.length && n % 3 === 0 ? pool[Math.floor(n / 3) % pool.length] : null;
+  }
+  // Touched in ⚙︎ Edit = decided: it leaves the try-out rotation.
+  function tryDecided(k) { try { const pool = JSON.parse(localStorage.getItem("pt.try.pool")); if (Array.isArray(pool)) localStorage.setItem("pt.try.pool", JSON.stringify(pool.filter((x) => x !== k))); } catch (_) {} }
+  const routine = (day) => {
+    const c = routineCfg(), t = tryToday(c, day), mods = c.order.filter((k) => !c.off.has(k)).map((k) => ({ key: k, ...MODULES[k] }));
+    return [...FIXED, ...(t ? [{ key: t, ...MODULES[t], trying: true, sub: `🎲 trying it out · ${MODULES[t].sub}` }] : []), ...mods];
+  };
   const stepOf = (key) => FIXED.find((r) => r.key === key) || (MODULES[key] ? { key, ...MODULES[key] } : null);
   // ⚙︎ Edit the routine: order (↑/↓) and on/off. The calibration block stays first.
   function renderRoutineEdit() {
@@ -1937,7 +1953,7 @@ export function setupCalibrate(ctx) {
           <div class="re-list">${c.order.map((k, i) => { const m = MODULES[k]; return `<div class="re-row${c.off.has(k) ? " off" : ""}"><label><input type="checkbox" data-on="${k}" ${c.off.has(k) ? "" : "checked"}> ${m.icon} ${m.title}<i>${m.sub}</i></label><button data-up="${i}" ${i ? "" : "disabled"}>↑</button><button data-dn="${i}" ${i < c.order.length - 1 ? "" : "disabled"}>↓</button></div>`; }).join("")}</div>
           <button class="cal-cta" id="re-done">Done</button>
         </div>`;
-      root.querySelectorAll("[data-on]").forEach((b) => (b.onchange = () => { if (b.checked) c.off.delete(b.dataset.on); else c.off.add(b.dataset.on); saveRoutineCfg(c); draw(); }));
+      root.querySelectorAll("[data-on]").forEach((b) => (b.onchange = () => { if (b.checked) c.off.delete(b.dataset.on); else c.off.add(b.dataset.on); saveRoutineCfg(c); tryDecided(b.dataset.on); draw(); }));
       root.querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => { const i = +b.dataset.up; [c.order[i - 1], c.order[i]] = [c.order[i], c.order[i - 1]]; saveRoutineCfg(c); draw(); }));
       root.querySelectorAll("[data-dn]").forEach((b) => (b.onclick = () => { const i = +b.dataset.dn; [c.order[i + 1], c.order[i]] = [c.order[i], c.order[i + 1]]; saveRoutineCfg(c); draw(); }));
       $("#re-back").onclick = () => enter(); $("#re-done").onclick = () => enter();
@@ -3071,7 +3087,7 @@ export function setupCalibrate(ctx) {
     const mins = (arr) => Math.round(arr.reduce((a, x) => a + practSec(x), 0) / 60);
     const drillMin = (arr) => Math.round(arr.reduce((a, x) => a + (x.durSec || 0), 0) / 60);
     const esc = (t) => String(t).replace(/</g, "&lt;");
-    let streak = 0; for (const d of [...new Set(S.map(dayOf))].sort().reverse()) { const st = routineStatus(S, d); if (routine().every((r) => r.optional || st[r.key] === "done")) streak++; else if (d !== D.localDate(Date.now())) break; }
+    let streak = 0; for (const d of [...new Set(S.map(dayOf))].sort().reverse()) { const st = routineStatus(S, d); if (routine(d).every((r) => r.optional || r.trying || st[r.key] === "done")) streak++; else if (d !== D.localDate(Date.now())) break; }
     const row = (d) => {
       const st = routineStatus(S, d), td = S.filter((x) => dayOf(x) === d), dr = td.filter((x) => D.kindOf(x) === "drill");
       const chip = (k, label) => `<span class="jr-chip ${st[k] || "todo"}">${st[k] === "done" ? "✓" : st[k] === "skipped" ? "⏭" : "○"} ${label}</span>`;
