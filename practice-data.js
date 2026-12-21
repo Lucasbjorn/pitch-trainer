@@ -522,19 +522,19 @@ export function mindForDay(tonic, dayIndex) {
 // the last note ends, and the bass roots under it. `mode` says what the tonic names:
 // a major key (ii–V–I and V–I lines), a minor key, or a blues. Simple → harder.
 export const LICKS = [
-  { id: "thelick", name: "The Lick", mode: "minor", about: "The most-quoted phrase in jazz. In minor: 1 2 ♭3 4, back to 2, then ♭7 up to 1.",
+  { id: "thelick", find: "the lick jazz compilation", name: "The Lick", mode: "minor", about: "The most-quoted phrase in jazz. In minor: 1 2 ♭3 4, back to 2, then ♭7 up to 1.",
     notes: [[0, 0], [2, 0.5], [3, 1], [5, 1.5], [2, 2], [-2, 3], [0, 3.5]], end: 6, bass: [[0, 0], [0, 4]] },
-  { id: "bebop", name: "Bebop scale home", mode: "major", about: "Over V → I: the bebop dominant scale from the root down to the 3rd, then around the tonic and home.",
+  { id: "bebop", find: "bebop scale lick charlie parker", name: "Bebop scale home", mode: "major", about: "Over V → I: the bebop dominant scale from the root down to the 3rd, then around the tonic and home.",
     notes: [[7, 0], [6, 0.5], [5, 1], [4, 1.5], [2, 2], [0, 2.5], [-1, 3], [2, 3.5], [0, 4]], end: 6.5, bass: [[7, 0], [0, 4]] },
-  { id: "seventhree", name: "7 to 3", mode: "major", about: "The textbook ii–V–I: up the ii arpeggio, its 7th falls to the 3rd of V, down the scale, and that 7th falls to the 3rd of I.",
+  { id: "seventhree", find: "ii V I guide tone line 7 to 3 jazz", name: "7 to 3", mode: "major", about: "The textbook ii–V–I: up the ii arpeggio, its 7th falls to the 3rd of V, down the scale, and that 7th falls to the 3rd of I.",
     notes: [[2, 0], [5, 0.5], [9, 1], [12, 1.5], [11, 2], [9, 2.5], [7, 3], [5, 3.5], [4, 4]], end: 6.5, bass: [[2, 0], [7, 2], [0, 4]] },
-  { id: "blues", name: "Blues run-down", mode: "blues", about: "Down the blues scale from the top: 1 ♭7 5 ♭5 4 ♭3 1.",
+  { id: "blues", find: "blues scale run down jazz piano", name: "Blues run-down", mode: "blues", about: "Down the blues scale from the top: 1 ♭7 5 ♭5 4 ♭3 1.",
     notes: [[12, 0], [10, 0.5], [7, 1], [6, 1.5], [5, 2], [3, 2.5], [0, 3]], end: 6, bass: [[0, 0], [0, 4]] },
-  { id: "enclosure", name: "Arpeggio and enclosure", mode: "major", about: "Over V → I: up the dominant arpeggio (1 3 5 ♭7), then circle the 3rd of I from above and below.",
+  { id: "enclosure", find: "bebop enclosure lick", name: "Arpeggio and enclosure", mode: "major", about: "Over V → I: up the dominant arpeggio (1 3 5 ♭7), then circle the 3rd of I from above and below.",
     notes: [[-5, 1], [-1, 1.5], [2, 2], [5, 2.5], [2, 3], [3, 3.5], [4, 4]], end: 6.5, bass: [[7, 0], [0, 4]] },
-  { id: "digital", name: "1-2-3-5", mode: "major", about: "Coltrane's four-note cell — 1 2 3 5 — on ii, then on V, landing on the tonic.",
+  { id: "digital", find: "coltrane 1 2 3 5 pattern giant steps", name: "1-2-3-5", mode: "major", about: "Coltrane's four-note cell — 1 2 3 5 — on ii, then on V, landing on the tonic.",
     notes: [[2, 0], [4, 0.5], [5, 1], [9, 1.5], [7, 2], [9, 2.5], [11, 3], [14, 3.5], [12, 4]], end: 6.5, bass: [[2, 0], [7, 2], [0, 4]] },
-  { id: "flatnine", name: "3 to ♭9", mode: "major", about: "Down the ii arpeggio, then from the 3rd of V up to its ♭9, which falls to the 5th of I.",
+  { id: "flatnine", find: "3 to flat 9 jazz lick", name: "3 to ♭9", mode: "major", about: "Down the ii arpeggio, then from the 3rd of V up to its ♭9, which falls to the 5th of I.",
     notes: [[9, 0], [5, 0.5], [2, 1], [0, 1.5], [-1, 2], [2, 2.5], [5, 3], [8, 3.5], [7, 4]], end: 6.5, bass: [[2, 0], [7, 2], [0, 4]] },
 ];
 export const LANG_DAYS = 3, LINE_BEATS = 8;                          // three days per line; every line is two bars

@@ -1885,7 +1885,7 @@ export function setupCalibrate(ctx) {
   // modules in HIS order, each on/off (⚙︎ Edit on the hub; pt.routine.cfg).
   const FIXED = [
     { key: "aptest", icon: "🧪", title: "Cold AP test", sub: "5 notes · no score", start: () => startApTest() },
-    { key: "calibration", icon: "🎯", title: "Daily calibration", sub: "~6½ min", start: () => startCalibration() },
+    { key: "calibration", icon: "🎯", title: "Daily calibration", sub: "~7 min", start: () => startCalibration() },
   ];
   const MODULES = {
     findc: { icon: "🔍", title: "Find the C", sub: "ear · 12 questions", ear: "findc", start: () => startEarModule("findc", "findc") },
@@ -1909,8 +1909,11 @@ export function setupCalibrate(ctx) {
     misc: { icon: "🧩", title: "Misc practice", sub: "your pick, your time · optional", optional: true, field: "task", start: () => startMisc() },
   };
   const DEFAULT_ORDER = ["findc", "language", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
+  // Dec 21 check-in: these were never opened Nov 13 → Dec 20, so they start switched off (once; ⚙︎ Edit turns them back on).
+  const PRUNE_1 = ["timekeep", "drums", "evans", "compose", "revisit", "workbook", "earsong", "transcribe"];
   function routineCfg() {
     let c = null; try { c = JSON.parse(localStorage.getItem("pt.routine.cfg")); } catch (_) {}
+    try { if (!localStorage.getItem("pt.routine.prune1")) { localStorage.setItem("pt.routine.prune1", "1"); c = { order: (c && c.order) || [], off: [...new Set([...((c && c.off) || []), ...PRUNE_1])] }; localStorage.setItem("pt.routine.cfg", JSON.stringify(c)); } } catch (_) {}
     const order = (c && Array.isArray(c.order) ? c.order : []).filter((k) => MODULES[k]);
     DEFAULT_ORDER.forEach((k, i) => {                                                         // a new module joins where it sits by default
       if (order.includes(k)) return;
@@ -1951,7 +1954,7 @@ export function setupCalibrate(ctx) {
     const st = {}, td = sessions.filter((x) => dayOf(x) === today);
     if (td.some((x) => D.kindOf(x) === "aptest" && x.completed)) st.aptest = "done";
     if (td.some((x) => D.kindOf(x) === "calibration" && x.completed)) st.calibration = "done";
-    td.filter((x) => D.kindOf(x) === "journal").forEach((x) => { if (!st[x.item] || st[x.item] === "skipped") st[x.item] = x.skipped ? "skipped" : x.completed ? "done" : st[x.item] || "started"; });
+    td.filter((x) => D.kindOf(x) === "journal").forEach((x) => { const did = x.completed || (x.skipped && (x.activeSec || 0) >= 60); if (!st[x.item] || st[x.item] === "skipped") st[x.item] = did ? "done" : x.skipped ? "skipped" : st[x.item] || "started"; });
     return st;
   }
   // Optional steps (Misc) never hold up "routine done".
@@ -1966,6 +1969,8 @@ export function setupCalibrate(ctx) {
     D.syncAll().then(noteSync).catch(() => {});
   }
   async function skipStep(key) { await logJournal(key, { skipped: true, completed: false }); return routineNext(key); }
+  // How a module ended. ⏭ after real work (a minute, or one item) is credit for that work — only an untouched module counts as skipped.
+  const ended = (how, worked) => ({ completed: how === "done" || (how === "skip" && !!worked), skipped: how === "skip" && !worked, exited: how === "exit" });
   // Between steps: "✓ done — next: …" with Start / Skip / Hub.
   async function routineNext(fromKey) {
     clearTimers(); run = null;
@@ -2123,7 +2128,7 @@ export function setupCalibrate(ctx) {
       if (finishing) return; finishing = true;                       // one tap is enough (no double entries)
       const sec = Math.round(elapsed(c) / 1000), note = ($("#jr-note") || {}).value || "";
       endPractice(); savingUI();
-      try { await logJournal("warmup", { startedAt, activeSec: sec, ...mp.info(), completed: how === "done", skipped: how === "skip", exited: how === "exit", note: note.trim() || null }); } catch (_) {}
+      try { await logJournal("warmup", { startedAt, activeSec: sec, ...mp.info(), ...ended(how, sec >= 60), note: note.trim() || null }); } catch (_) {}
       return how === "exit" ? enter() : routineNext("warmup");
     };
     $("#jr-done").onclick = () => finish("done"); $("#jr-skip").onclick = () => finish("skip"); $("#jr-x").onclick = () => finish("exit");
@@ -2175,7 +2180,7 @@ export function setupCalibrate(ctx) {
       if (cfg.audio) cfg.audio.stop(true);
       endPractice(); savingUI();
       try { await logJournal(cfg.item, { startedAt, activeSec: sec, targetSec: Math.round(target / 1000), ...(mp ? mp.info() : {}), ...extra,
-        completed: how === "done", skipped: how === "skip", exited: how === "exit", note: note.trim() || null }); } catch (_) {}
+        ...ended(how, sec >= 60), note: note.trim() || null }); } catch (_) {}
       return how === "exit" ? enter() : routineNext(cfg.item);
     };
     $("#jr-done").onclick = () => finish("done"); $("#jr-skip").onclick = () => finish("skip"); $("#jr-x").onclick = () => finish("exit");
@@ -2248,7 +2253,7 @@ export function setupCalibrate(ctx) {
     const finish = async (how) => {
       if (over) return; over = true; abort = true; flushWaits(); endPractice(); abort = false;
       await logJournal("wholetone", { startedAt, activeSec: Math.round(elapsed(c) / 1000), targetSec: 300, fam, family: WT_NAME[fam], listenLoops: loops, phrases,
-        completed: how === "done", skipped: how === "skip", exited: how === "exit" });
+        ...ended(how, loops + phrases > 0 || elapsed(c) >= 60000) });
       return how === "exit" ? enter() : routineNext("wholetone");
     };
     const screen = (say, body) => {
@@ -2306,7 +2311,7 @@ export function setupCalibrate(ctx) {
     const finish = async (how) => {
       if (over) return; over = true; abort = true; flushWaits(); stopMic(); endPractice(); abort = false;
       await logJournal("mind", { startedAt, activeSec: Math.round(elapsed(c) / 1000), targetSec: 300, cells: log, nCells: log.length,
-        completed: how === "done", skipped: how === "skip", exited: how === "exit" });
+        ...ended(how, log.length || elapsed(c) >= 60000) });
       return how === "exit" ? enter() : routineNext("mind");
     };
     const cell = () => {
@@ -2442,9 +2447,66 @@ export function setupCalibrate(ctx) {
     } catch (_) {}
   }
 
+  // 🎵 The record: his own clip of the line (a file he picks), kept on this device only —
+  // its own small IndexedDB, never synced, never part of the deployed app.
+  const CLIPS = (() => {
+    let dbp = null;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open("pt-clips", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("clips", { keyPath: "id" });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); setTimeout(() => rej(new Error("timeout")), 4000);
+    }).catch((e) => { dbp = null; throw e; }));
+    const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction("clips", mode), q = fn(t.objectStore("clips")); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); }); };
+    return { get: (id) => tx("readonly", (st) => st.get(id)).catch(() => null), put: (c) => tx("readwrite", (st) => st.put(c)), del: (id) => tx("readwrite", (st) => st.delete(id)) };
+  })();
+  const secs = (x) => `${Math.floor(x / 60)}:${(x % 60).toFixed(1).padStart(4, "0")}`;
+  async function clipBuffer(clip) { try { return await Tone.getContext().rawContext.decodeAudioData(await clip.blob.arrayBuffer()); } catch (_) { return null; } }
+  function clipEditor(L, clip, back) {
+    const esc = (t) => String(t).replace(/[<&"]/g, (c) => ({ "<": "&lt;", "&": "&amp;", '"': "&quot;" })[c]);
+    let blob = clip ? clip.blob : null, name = clip ? clip.name : "", url = blob ? URL.createObjectURL(blob) : "";
+    const q = encodeURIComponent(L.find || `${L.name} jazz lick`);
+    root.innerHTML = `<div class="cal-stage jr">
+        <div class="cal-top"><button class="cal-x" id="ce-x">‹</button><div style="flex:1"></div></div>
+        <div class="cal-kicker">🎵 The record · ${esc(L.name)}</div>
+        <div class="cal-say">A real recording of this line, cut to just the line. It plays after you've named it by ear.</div>
+        <div class="cal-hint">Pick an audio file (mp3, m4a, wav…). It stays on this device only. <a href="https://www.youtube.com/results?search_query=${q}" target="_blank" rel="noopener">Find examples ↗</a></div>
+        <label class="cal-cta ghost-cta ce-file">📂 ${blob ? "Another file" : "Choose a file"}<input type="file" accept="audio/*,video/mp4" id="ce-in" hidden></label>
+        <div id="ce-ed" ${blob ? "" : "hidden"}>
+          <div class="cal-hint" id="ce-name">${esc(name)}</div>
+          <audio id="ce-a" controls preload="auto" ${url ? `src="${url}"` : ""} style="width:100%"></audio>
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="ce-s">⇤ Start here</button><button class="cal-cta ghost-cta" id="ce-e">End here ⇥</button></div>
+          <div class="cal-hint">Line: <input id="ce-st" type="number" step="0.1" min="0" value="${clip ? clip.start : 0}" style="width:5rem"> s → <input id="ce-en" type="number" step="0.1" min="0" value="${clip ? clip.end : 0}" style="width:5rem"> s</div>
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="ce-p">▶ Preview</button><button class="cal-cta" id="ce-save">✓ Save</button></div>
+          ${clip ? `<button class="cal-cta ghost-cta" id="ce-del">🗑 Remove the clip</button>` : ""}
+        </div>
+      </div>`;
+    const a = $("#ce-a"), st = $("#ce-st"), en = $("#ce-en");
+    const leave = () => { try { a.pause(); } catch (_) {} if (url) URL.revokeObjectURL(url); back(); };
+    $("#ce-x").onclick = leave;
+    $("#ce-in").onchange = (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      if (url) URL.revokeObjectURL(url);
+      blob = f; name = f.name; url = URL.createObjectURL(f); a.src = url; st.value = 0; en.value = 0;
+      $("#ce-name").textContent = name; $("#ce-ed").hidden = false;
+      a.onloadedmetadata = () => { if (!+en.value) en.value = Math.min(a.duration, 8).toFixed(1); };
+    };
+    $("#ce-s").onclick = () => { st.value = a.currentTime.toFixed(1); };
+    $("#ce-e").onclick = () => { en.value = a.currentTime.toFixed(1); };
+    let stopAt = 0; a.ontimeupdate = () => { if (stopAt && a.currentTime >= stopAt) { a.pause(); stopAt = 0; } };
+    $("#ce-p").onclick = () => { a.currentTime = +st.value; stopAt = +en.value; a.play().catch(() => {}); };
+    $("#ce-save").onclick = async () => {
+      const s0 = Math.max(0, +st.value), s1 = +en.value;
+      if (!(s1 > s0 + 0.3)) return toast("Set the end after the start");
+      if (s1 - s0 > 30) return toast("Keep it to the line — 30 s at most");
+      try { await CLIPS.put({ id: L.id, blob, name, start: s0, end: s1, savedAt: Date.now() }); } catch (_) { return toast("Couldn't save the clip on this device"); }
+      leave();
+    };
+    const del = $("#ce-del"); if (del) del.onclick = async () => { await CLIPS.del(L.id).catch(() => {}); leave(); };
+  }
+
   async function startLanguage() {
     abort = false; clearTimers(); run = null;
-    const plan = PD.languagePlan((await D.allData()).sessions, D.localDate(Date.now()), KW()), L = plan.lick, again = plan.known.length > 0;
+    const plan = PD.languagePlan((await D.allData()).sessions, D.localDate(Date.now()), KW()), L = plan.lick, again = plan.known.length > 0, clip = await CLIPS.get(L.id);
     root.innerHTML = `<div class="cal-stage jr">
         <div class="cal-top"><button class="cal-x" id="es-x">✕</button><div style="flex:1"></div></div>
         <div class="cal-kicker">🗣️ Language · line ${plan.index + 1} of ${PD.LICKS.length} · day ${plan.day} of ${PD.LANG_DAYS}</div>
@@ -2454,8 +2516,10 @@ export function setupCalibrate(ctx) {
         <div class="cal-hint">About 7 minutes, mostly eyes closed. A voice leads and you sing. Headphones on, so the mic hears only you. Stuck in a new key? Tap the screen (or press space) for the first note's tag.</div>
         <button class="cal-cta" id="lg-go">▶ Begin</button>
         <button class="cal-cta ghost-cta" id="es-skip">⏭ Skip today</button>
+        <div class="cal-hint lg-rec">🎵 ${clip ? `The record: ${secs(clip.start)}–${secs(clip.end)} of your clip · <a href="#" id="lg-rec">change</a>` : `<a href="#" id="lg-rec">Add a real recording of this line</a> (optional)`}</div>
       </div>`;
     $("#es-x").onclick = () => enter(); $("#es-skip").onclick = () => skipStep("language");
+    $("#lg-rec").onclick = (e) => { e.preventDefault(); clipEditor(L, clip, () => startLanguage()); };
     $("#lg-go").onclick = async () => {
       $("#lg-go").disabled = true;
       voicePrime();                                                  // the voice, the audio and the mic all unlock inside this tap
@@ -2463,16 +2527,17 @@ export function setupCalibrate(ctx) {
       try { await Tone.start(); } catch (_) {}
       try { await ctx.ensurePiano(); } catch (_) {}
       try { await ctx.ensureSampleBank(); } catch (_) {}
-      runLanguage(plan, !!(await ensureMic()));
+      const rec = clip ? await clipBuffer(clip) : null;
+      runLanguage(plan, !!(await ensureMic()), rec && { buf: rec, start: clip.start, end: Math.min(clip.end, rec.duration) });
     };
   }
 
-  async function runLanguage(plan, hasMic) {
+  async function runLanguage(plan, hasMic, rec = null) {
     const L = plan.lick, startedAt = Date.now(), c = clockState(), spd = +window.__calLangSpeed || 1;     // spd: tests run it fast
     const BEAT = 60 / 92 / spd, SWING = 0.14, STOP = {}, WHITE = [0, 2, 4, 5, 7, 9, 11];
     const STEPS = [["arrive", "Arrive"], ["absorb", "Absorb"], ["echo", "Echo"], ["name", "Name"], ["see", "See"], ["keys", "Keys"], ["bass", "Bass"]];
     const log = { recall: null, echo: null, named: null, keys: [], bass: [] };
-    let over = false, tok = 0, paused = false, vis = [], stopAsk = null, ticks = null, w = 0, cut = false, help = null;
+    let over = false, tok = 0, paused = false, vis = [], stopAsk = null, ticks = null, w = 0, cut = false, help = null, recSrc = null;
     const clock = () => Tone.getContext().rawContext.currentTime;      // the audio clock itself (Tone.now() runs a lookahead in front of it)
     const kb = Array.from({ length: 36 }, (_, i) => 36 + i).map((m) => { const wh = WHITE.includes(m % 12), x = ((w / 21) * 100).toFixed(2); if (wh) w++; return `<i class="${wh ? "w" : "b"}" data-m="${m}" style="left:${x}%"></i>`; }).join("");
     root.innerHTML = `<div class="lang">
@@ -2491,7 +2556,7 @@ export function setupCalibrate(ctx) {
     const dark = () => root.querySelectorAll(".lg-kb i").forEach((k) => { k.classList.remove("on", "now"); delete k.dataset.n; });
     const tickOut = () => { if (!ticks) { const ac = Tone.getContext().rawContext; ticks = ac.createGain(); ticks.gain.value = 0.3; ticks.connect(ac.destination); } return ticks; };
     // ⏭ / ✕: unwind whatever the current part is waiting on.
-    const halt = () => { tok++; cut = true; vis.forEach(clearTimeout); vis = []; try { speechSynthesis.cancel(); } catch (_) {} try { ctx.getPiano().releaseAll(); } catch (_) {} if (stopAsk) stopAsk(); if (ticks) { try { ticks.disconnect(); } catch (_) {} ticks = null; } help = null; flushWaits(); dark(); const g = $("#lg-grid"); if (g) g.hidden = true; };
+    const halt = () => { tok++; cut = true; vis.forEach(clearTimeout); vis = []; try { speechSynthesis.cancel(); } catch (_) {} try { ctx.getPiano().releaseAll(); } catch (_) {} if (stopAsk) stopAsk(); if (recSrc) { try { recSrc.stop(); } catch (_) {} recSrc = null; } if (ticks) { try { ticks.disconnect(); } catch (_) {} ticks = null; } help = null; flushWaits(); dark(); const g = $("#lg-grid"); if (g) g.hidden = true; };
     // One pass of the line on the audio clock from t0 (swung 8ths, the off-beats leaning
     // in), its bass roots (doubled an octave up so small speakers carry them), soft
     // ticks on 2 and 4, and — in the bass round — the first root's tag alongside it.
@@ -2554,7 +2619,14 @@ export function setupCalibrate(ctx) {
         await rest(0.35);
         return v;
       };
-      return { wait, rest, say, sayPitch, play, slow, anchor, cleanse, hear, ask12 };
+      // The record, as cut (raw audio clock, so ⏭ / ✕ stop it).
+      const record = async () => {
+        if (!rec) return; orb("play");
+        const ac = Tone.getContext().rawContext, src = ac.createBufferSource(), g = ac.createGain(), len = rec.end - rec.start;
+        g.gain.value = 0.9; src.buffer = rec.buf; src.connect(g); g.connect(ac.destination); src.start(ac.currentTime + 0.05, rec.start, len); recSrc = src;
+        await sleep((len + 0.3) * 1000); recSrc = null; await gate(); orb("idle");
+      };
+      return { wait, rest, say, sayPitch, play, slow, anchor, cleanse, hear, ask12, record };
     };
 
     const v0 = PD.lineIn(L, plan.mystery), firstPc = pcOf(v0.notes[0].midi), lineSec = v0.end * BEAT;
@@ -2612,6 +2684,7 @@ export function setupCalibrate(ctx) {
         await h.sayPitch(plan.mystery, "In", { shown: `In ${PC[plan.mystery]} ${L.mode} ${b === plan.mystery ? "✓" : `— you said ${PC[b]}`}` });
       },
       see: async (h) => {
+        if (rec) { await h.say("Here it is on the record."); await h.record(); await h.rest(0.8); }
         await h.say("Watch it slowly. Each note with its tag.");
         await h.slow(v0);
         await h.say("Now close your eyes. Play it in your mind. See the keys.");
@@ -2687,7 +2760,7 @@ export function setupCalibrate(ctx) {
     const exited = over;
     over = true; halt(); stopMic(); wakeOff(); document.removeEventListener("keydown", onKey, true); document.removeEventListener("keyup", onKey, true);
     const scored = [...log.keys, ...log.bass].filter((x) => x.cents != null);
-    await logJournal("language", { startedAt, activeSec: Math.round(elapsed(c) / 1000), targetSec: 420, lick: L.name, lickId: L.id, lickCycle: plan.cycle, lickDay: plan.day, lickMode: L.mode, mysteryPc: plan.mystery,
+    await logJournal("language", { startedAt, activeSec: Math.round(elapsed(c) / 1000), targetSec: 420, lick: L.name, lickId: L.id, lickCycle: plan.cycle, lickDay: plan.day, lickMode: L.mode, record: !!rec, mysteryPc: plan.mystery,
       keyPcs: log.keys.map((x) => x.pc), mic: hasMic, recall: log.recall, echo: log.echo, named: log.named, through: log.keys, bassRound: log.bass,
       n: scored.length || undefined, k: scored.filter((x) => !x.hint && Math.abs(x.cents) <= 50).length, completed: !exited, exited });
     if (exited) return enter();
@@ -3107,7 +3180,7 @@ export function setupCalibrate(ctx) {
         <button class="cal-hub-cal" id="hub-cal">
           <div class="chc-k">DAILY CALIBRATION</div>
           <div class="chc-t">${lastCal ? `✓ Done at ${fmtTime(lastCal.startedAt)}${sumAcc(lastCal) != null ? ` · ${pct(sumAcc(lastCal))}` : ""}` : "Today's reading"}</div>
-          <div class="chc-s">${lastCal ? `Run it again — extra runs count as practice (run #${calsToday.length + 1}).` : "~6½ min · imagine & sing, tune the knob, song tags, naming, flash, neighbors, keys. Your clean daily data point."}</div>
+          <div class="chc-s">${lastCal ? `Run it again — extra runs count as practice (run #${calsToday.length + 1}).` : "~7 min · imagine & sing, tune the knob, song tags, naming, flash, neighbors, keys. Your clean daily data point."}</div>
           <div class="chc-anchor">⚓ Today's note: <b>${PC[dayAnchor]}</b>${anchorWhy()}</div>
           <div class="chc-go">${lastCal ? "↻ Run again" : "▶ Start"}</div>
         </button>
