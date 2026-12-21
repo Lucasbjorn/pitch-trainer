@@ -2858,6 +2858,67 @@ export function setupCalibrate(ctx) {
       destroy: () => { try { a.pause(); } catch (_) {} URL.revokeObjectURL(url); } };
   }
 
+  // ---- listening to a file: beat, bar lines, the note at the playhead (files only;
+  // a YouTube player's sound is out of reach, so there he taps the beat instead) ----
+  function fftIn(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (-2 * Math.PI) / len, wr = Math.cos(ang), wi = Math.sin(ang), h = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < h; k++) {
+          const p = i + k, q = p + h, vr = re[q] * cr - im[q] * ci, vi = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - vr; im[q] = im[p] - vi; re[p] += vr; im[p] += vi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+  // Onset strength every 10 ms (rise in high-passed energy) from t0 to t1.
+  function onsetEnv(buf, t0, t1) {
+    const sr = buf.sampleRate, hop = Math.round(sr * 0.01), ch = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+    const i0 = Math.max(1, Math.floor(t0 * sr)), i1 = Math.min(buf.length, Math.floor(t1 * sr)), n = Math.max(0, Math.floor((i1 - i0) / hop));
+    const e = new Float32Array(n), o = new Float32Array(n);
+    for (let f = 0; f < n; f++) { let s = 0; for (let i = i0 + f * hop, end = i + hop; i < end; i++) { let d = 0; for (const c of ch) d += c[i] - c[i - 1]; s += d * d; } e[f] = Math.log(1e-9 + s); }
+    for (let f = 1; f < n; f++) o[f] = Math.max(0, e[f] - e[f - 1]);
+    const m = o.reduce((a, b) => a + b, 0) / (n || 1), sd = Math.sqrt(o.reduce((a, b) => a + (b - m) ** 2, 0) / (n || 1));
+    return { t0: i0 / sr, hop: hop / sr, o, mean: m, thr: m + 2 * sd };
+  }
+  // The beat period: autocorrelation of the onsets (60–300 bpm, leaning to ~150), then
+  // refined over 16 beats so the bar grid doesn't drift.
+  function beatOf(env) {
+    const o = env.o, n = Math.min(o.length, Math.round(60 / env.hop)), x = Float32Array.from(o.subarray(0, n), (v) => v - env.mean);
+    const ac = (L) => { let r = 0; for (let i = 0; i + L < n; i++) r += x[i] * x[i + L]; return r / (n - L); };
+    let bl = 0, best = -Infinity;
+    for (let L = Math.round(0.2 / env.hop); L <= Math.round(1 / env.hop); L++) { const w = Math.exp(-0.5 * (Math.log2((L * env.hop) / 0.4) / 0.8) ** 2), v = ac(L) * w; if (v > best) { best = v; bl = L; } }
+    if (!bl) return 0;
+    let fine = bl * 16, fb = -Infinity;
+    if (fine * 1.5 < n) for (let L = fine - 16; L <= fine + 16; L++) { const v = ac(L); if (v > fb) { fb = v; fine = L; } } else fine = bl * 16;
+    return (fine / 16) * env.hop;
+  }
+  // A bar line onto the strongest onset within ±70 ms (only a clear one).
+  function snapT(env, t, w = 0.07) {
+    if (!env) return t;
+    const f = Math.round((t - env.t0) / env.hop), W = Math.round(w / env.hop);
+    let bi = -1, bv = env.thr;
+    for (let i = Math.max(1, f - W); i <= Math.min(env.o.length - 1, f + W); i++) if (env.o[i] > bv) { bv = env.o[i]; bi = i; }
+    return bi >= 0 ? env.t0 + bi * env.hop : t;
+  }
+  // The likeliest melody notes (C4–E6) at time t: harmonic sum over an 8192-point spectrum.
+  function noteGuess(buf, t) {
+    const N = 8192, sr = buf.sampleRate, i0 = Math.max(0, Math.min(buf.length - N, Math.floor(t * sr))), re = new Float64Array(N), im = new Float64Array(N);
+    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < N; i++) re[i] += (d[i0 + i] || 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)); }
+    fftIn(re, im);
+    const mag = (hz) => { const k = Math.round((hz * N) / sr); let m = 0; for (let j = k - 1; j <= k + 1; j++) if (j > 0 && j < N / 2) m = Math.max(m, Math.hypot(re[j], im[j])); return m; };
+    const pcs = new Array(12).fill(0);
+    for (let m = 60; m <= 88; m++) { const f = 440 * 2 ** ((m - 69) / 12); const s = Math.log(1 + mag(f)) + 0.6 * Math.log(1 + mag(2 * f)) + 0.4 * Math.log(1 + mag(3 * f)) - 0.5 * Math.log(1 + mag(f / 2)); pcs[m % 12] = Math.max(pcs[m % 12], s); }
+    const r = pcs.map((s, pc) => ({ pc, s })).sort((a, b) => b.s - a.s);
+    return r[0].s > 0 ? r.slice(0, 2) : [];
+  }
+  const KEY_OPTS = (sel) => `<option value="">Key: not sure</option>${[0, 1].map((mi) => PC.map((n, pc) => `<option value="${pc}:${mi}"${sel && sel.pc === pc && !!sel.minor === !!mi ? " selected" : ""}>${n} ${mi ? "minor" : "major"}</option>`).join("")).join("")}`;
+  const keyOf = (v) => (v ? { pc: +v.split(":")[0], minor: v.split(":")[1] === "1" } : null);
+
   async function soloSetup(rec) {
     const esc = (t) => String(t).replace(/[<&"]/g, (c) => ({ "<": "&lt;", "&": "&amp;", '"': "&quot;" })[c]);
     let src = rec ? (rec.yt ? { yt: rec.yt, url: rec.url, start: rec.start } : { blob: rec.blob, start: rec.start }) : null, pl = null, busy = 0;
@@ -2868,11 +2929,12 @@ export function setupCalibrate(ctx) {
         <input id="so-url" class="jr-note" style="min-height:0" placeholder="Paste a YouTube link" value="${rec && rec.yt ? esc(rec.url || `https://youtu.be/${rec.yt}`) : ""}">
         <div class="cal-hint">— or —</div>
         <label class="cal-cta ghost-cta ce-file">📂 An audio file<input type="file" accept="audio/*,video/mp4" id="so-in" hidden></label>
-        <div class="cal-hint">A file stays on this device only, and can use the left-hand focus. A YouTube link plays in YouTube's own player.</div>
+        <div class="cal-hint">A file stays on this device only; with a file the app can find the beat and guess notes, and use the left-hand focus. A YouTube link plays in YouTube's own player.</div>
         <div id="so-ed" hidden>
           <div id="so-vid" hidden></div>
           <audio id="so-a" controls preload="auto" hidden style="width:100%"></audio>
           <input id="so-name" class="jr-note" style="min-height:0" placeholder="Which solo? e.g. Wynton Kelly — Freddie Freeloader" value="${rec ? esc(rec.name) : ""}">
+          <select id="so-key" class="so-sel">${KEY_OPTS(rec && rec.key)}</select>
           <div class="cal-hint">Play it and tap where the solo starts (bar 1, beat 1).</div>
           <div class="jr-ctl"><button class="cal-cta ghost-cta" id="so-s">⇤ Solo starts here</button><input id="so-st" type="number" step="0.05" min="0" value="${rec ? rec.start : 0}" style="width:5.5rem"></div>
           <button class="cal-cta" id="so-save">✓ ${rec ? "Save" : "Start learning it"}</button>
@@ -2906,10 +2968,10 @@ export function setupCalibrate(ctx) {
     $("#so-s").onclick = () => { st.value = (src && src.yt ? (pl ? pl.time() : 0) : a.currentTime).toFixed(2); };
     $("#so-save").onclick = async () => {
       if (!src) return toast("Paste a link or pick a file first");
-      const name = nm.value.trim() || "My solo", start = Math.max(0, +st.value || 0);
+      const name = nm.value.trim() || "My solo", start = Math.max(0, +st.value || 0), key = keyOf($("#so-key").value);
       const same = rec && (src.yt ? rec.yt === src.yt : rec.blob === src.blob);
-      const next = same ? { ...rec, name, start, pos: Math.max(start, rec.pos), url: src.url || rec.url }
-        : { id: "solo", ...(src.yt ? { yt: src.yt, url: src.url } : { blob: src.blob, fileName: src.blob.name || "" }), name, start, pos: start, days: 0, savedAt: Date.now() };
+      const next = same ? { ...rec, name, key, url: src.url || rec.url, ...(Math.abs(start - rec.start) > 0.01 ? { start, syncs: [] } : {}) }
+        : { id: "solo", ...(src.yt ? { yt: src.yt, url: src.url } : { blob: src.blob, fileName: src.blob.name || "" }), name, key, start, posBar: 0, days: 0, savedAt: Date.now() };
       try { await CLIPS.put(next); } catch (_) { return toast("Couldn't save it on this device"); }
       leave(() => startSolo());
     };
@@ -2920,19 +2982,27 @@ export function setupCalibrate(ctx) {
     abort = false; clearTimers(); run = null;
     const rec = await CLIPS.get("solo");
     if (!rec || !(rec.yt || rec.blob)) return soloSetup(null);
-    const today = D.localDate(Date.now());
-    let from = rec.today && rec.today.date === today ? rec.today.from : rec.pos, to = rec.today && rec.today.date === today ? rec.today.to : null;
-    const startedAt = Date.now(), c = clockState();
-    let playing = false, mode = "loop", range = "today", rate = 1, minRate = 1, lh = false, lhOn = false, loops = 0, gapUntil = 0, seekAt = 0, raf = 0, over = false, pl = null;
-    const used = new Set();
+    const today = D.localDate(Date.now()), startedAt = Date.now(), c = clockState(), used = new Set(), keysLog = [];
+    let pl = null, buf = null, env = null, over = false, playing = false, stage = "practice", mode = "loop", range = "today", rate = 1, minRate = 1, lh = false, lhOn = false, clickOn = false;
+    let loops = 0, gapUntil = 0, gapAt = 0, gapT = 0, seekAt = 0, raf = 0, lastBeat = "", clickG = null, taps = [];
+    let a = 0, b = 2;
     root.innerHTML = `<div class="cal-stage jr so"><div id="so-head"></div><div id="so-vid" hidden></div><div id="so-ui"><div class="cal-hint">Loading…</div></div></div>`;
-    const quit = () => { over = true; stop(); endPractice(); document.removeEventListener("keydown", onKey, true); if (pl) pl.destroy(); };
+    const save = () => CLIPS.put(rec).catch(() => {});
+    const quit = () => { over = true; stop(); endPractice(); stopMic(); document.removeEventListener("keydown", onKey, true); if (pl) pl.destroy(); if (clickG) { try { clickG.disconnect(); } catch (_) {} } };
+    // The bar grid: bar 0 = the solo's start, one bar = beat × beats-per-bar; nudges leave
+    // "syncs" (bar → time) and the grid runs straight between them, then on from the last.
+    const bpb = () => rec.bpb || 4, barLen = () => rec.beat * bpb();
+    const syncs = () => [[0, rec.start], ...(rec.syncs || []).filter((s) => s[0] > 0)].sort((x, y) => x[0] - y[0]);
+    const barT = (k) => { const S = syncs(); let i = S.length - 1; while (i > 0 && S[i][0] > k) i--; const [k0, t0] = S[i], nx = S[i + 1]; return nx ? t0 + ((k - k0) * (nx[1] - t0)) / (nx[0] - k0) : t0 + (k - k0) * barLen(); };
+    const T = (k) => (syncs().some((s) => s[0] === k) ? barT(k) : snapT(env, barT(k)));
+    const setSync = (k, t) => { if (k === 0) rec.start = t; else rec.syncs = [...(rec.syncs || []).filter((s) => s[0] !== k), [k, t]].sort((x, y) => x[0] - y[0]); save(); };
+    const seg = () => [range === "top" ? T(0) : T(a), T(b)];
+    const seek = (t) => { pl.seek(t); seekAt = performance.now(); };
     const head = () => {
-      const learned = rec.pos - rec.start;
       $("#so-head").innerHTML = `<div class="cal-top"><button class="cal-x" id="jr-x">✕</button><div style="flex:1"></div><div class="cal-step" id="jr-clock">${fmt(elapsed(c))}</div></div>
         <div class="cal-kicker">📼 Solo, bar by bar · day ${(rec.days || 0) + 1}</div>
         <div class="cal-title2">${String(rec.name).replace(/</g, "&lt;")}</div>
-        <div class="cal-hint">${learned > 0.5 ? `${secs(learned)} learned so far` : "Starting at bar 1"} · <a href="#" id="so-edit">change solo</a></div>`;
+        <div class="cal-hint">${rec.beat && rec.posBar ? `${rec.posBar} bar${rec.posBar === 1 ? "" : "s"} learned` : "Starting at bar 1"}${rec.key ? ` · ${PC[rec.key.pc]} ${rec.key.minor ? "minor" : "major"}` : ""} · <a href="#" id="so-edit">change solo</a></div>`;
       $("#jr-x").onclick = () => finish("exit");
       $("#so-edit").onclick = (e) => { e.preventDefault(); quit(); soloSetup(rec); };
     };
@@ -2940,80 +3010,172 @@ export function setupCalibrate(ctx) {
     try { pl = await soloPlayer(rec, $("#so-vid")); }
     catch (_) { $("#so-ui").innerHTML = `<div class="cal-say">Couldn't load ${rec.yt ? "the YouTube video" : "the file"}.</div><div class="cal-hint">${rec.yt ? "Check the connection, or " : ""}<a href="#" id="so-ch">change the solo</a>.</div><div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>`; $("#so-ch").onclick = (e) => { e.preventDefault(); quit(); soloSetup(rec); }; $("#jr-skip").onclick = () => finish("skip"); return; }
     pl.onError = () => toast("This video won't play outside YouTube — change the solo to another upload");
+    if (rec.blob) { $("#so-ui").innerHTML = `<div class="cal-hint">Listening to the recording…</div>`; buf = await clipBuffer(rec); if (buf) env = onsetEnv(buf, rec.start, Math.min(buf.duration, rec.start + 900)); }
     const RATES = pl.rates(); if (!RATES.includes(1)) RATES.push(1);
     wakeOn();
-    const keep = async () => { try { await CLIPS.put({ ...rec, today: { date: today, from, to } }); } catch (_) {} };
-    const seg = () => [range === "top" ? rec.start : from, to];
-    const seek = (t) => { pl.seek(t); seekAt = performance.now(); };
-    function stop() { playing = false; gapUntil = 0; cancelAnimationFrame(raf); try { pl && pl.pause(); } catch (_) {} const b = $("#so-play"); if (b) b.textContent = "▶ Play"; const y = $("#so-turn"); if (y) y.hidden = true; }
+
+    // A soft click on the bar grid (accent on 1), from the media clock — in the your-turn
+    // gap it keeps counting, so the space is in time.
+    const clickAt = (t, now) => {
+      if (!rec.beat || t < rec.start - 0.02) return;
+      let k = Math.max(0, Math.floor((t - rec.start) / barLen()));
+      while (k > 0 && barT(k) > t) k--; while (barT(k + 1) <= t) k++;
+      const id = `${k}:${Math.floor((t - barT(k)) / ((barT(k + 1) - barT(k)) / bpb()))}`;
+      if (id === lastBeat) return; lastBeat = id;
+      if (now - seekAt < 120) return;
+      const ac = Tone.getContext().rawContext; if (!clickG) { clickG = ac.createGain(); clickG.gain.value = 0.55; clickG.connect(ac.destination); }
+      metVoice(ac, clickG, ac.currentTime + 0.005, id.endsWith(":0"), "click");
+    };
+    function stop() { playing = false; gapUntil = 0; cancelAnimationFrame(raf); try { pl && pl.pause(); } catch (_) {} const p = $("#so-play"), y = $("#so-turn"), g = $("#so-chk"), o = $("#so-orig"); if (p) p.textContent = "▶ Play"; if (y) y.hidden = true; if (g) g.textContent = "▶ Play from bar 1"; if (o) o.textContent = "▶ The original again"; }
     const tick = () => {
       if (!playing) return;
-      const [s0, s1] = seg(), now = performance.now(), t = pl.time();
-      if (gapUntil) { if (now >= gapUntil) { gapUntil = 0; $("#so-turn").hidden = true; seek(s0); pl.play().catch(() => {}); } }
-      else if (now - seekAt > 400 && (t >= s1 - 0.012 || t < s0 - 0.25)) {
-        loops++; const n = $("#so-n"); if (n) n.textContent = `${loops} time${loops === 1 ? "" : "s"} through`;
-        if (mode === "answer") { pl.pause(); gapUntil = now + ((s1 - s0) / rate) * 1000 + 350; $("#so-turn").hidden = false; }
-        else seek(s0);
+      const now = performance.now();
+      if (gapUntil && now >= gapUntil) { gapUntil = 0; const y = $("#so-turn"); if (y) y.hidden = true; seek(seg()[0]); pl.play().catch(() => {}); }
+      const t = gapUntil ? gapT + ((now - gapAt) / 1000) * rate : pl.time();
+      if (stage !== "grid" && !gapUntil && now - seekAt > 400) {
+        const [s0, s1] = seg();
+        if (t >= s1 - 0.012 || t < s0 - 0.25) {
+          loops++; const n = $("#so-n"); if (n) n.textContent = `${loops} time${loops === 1 ? "" : "s"} through`;
+          if (mode === "answer" && stage === "practice") { pl.pause(); gapAt = now; gapT = s1; gapUntil = now + ((s1 - s0) / rate) * 1000; const y = $("#so-turn"); if (y) y.hidden = false; }
+          else seek(s0);
+        }
       }
+      if (stage === "grid" || (clickOn && stage === "practice")) clickAt(t, now);
       raf = requestAnimationFrame(tick);
     };
-    const play = () => {
-      if (to == null) return;
-      if (playing) return stop();
-      const [s0] = seg(); pl.setRate(rate); seek(s0); playing = true; used.add(`${mode}@${Math.round(rate * 100)}`);
-      pl.play().then(() => { const b = $("#so-play"); if (b) b.textContent = "⏸ Stop"; tick(); }).catch(() => { playing = false; toast("Couldn't play it"); });
+    const go = (t0, btn, label) => {
+      pl.setRate(stage === "grid" ? 1 : rate); seek(t0); playing = true; lastBeat = "";
+      pl.play().then(() => { const el = $(btn); if (el) el.textContent = label; tick(); }).catch(() => { playing = false; toast("Couldn't play it"); });
     };
-    async function finish(how) {
+    const play = () => { if (playing) return stop(); used.add(`${mode}@${Math.round(rate * 100)}`); go(seg()[0], "#so-play", "⏸ Stop"); };
+
+    // ---- 1. the bars: found (file) or tapped (YouTube), checked against a click ----
+    const grid = () => {
+      stage = "grid"; stop(); taps = [];
+      const before = rec.beat;
+      if (!rec.beat && env) rec.beat = beatOf(env) || 0;
+      const draw = () => {
+        $("#so-ui").innerHTML = `<div class="cal-say">Line up the bars</div>
+          <div class="cal-hint">${env ? "I found the beat in the recording. " : ""}Play it from bar 1${env ? "" : " and tap along on the beat — 8 taps or more (the button or space)"}. Does the click sit on the beat, and the loud one on beat 1?</div>
+          <div class="so-bpm" id="so-bpm">${rec.beat ? `${Math.round(60 / rec.beat)} bpm · ${bpb()}/4` : "— bpm"}</div>
+          <div class="jr-ctl"><button class="cal-cta" id="so-chk">${playing ? "⏸ Stop" : "▶ Play from bar 1"}</button><button class="cal-cta ghost-cta" id="so-tap">👆 Tap the beat</button></div>
+          <div class="so-row"><span>Fix</span><button data-x="0.5">2× faster</button><button data-x="2">2× slower</button><button data-bpb="4" class="${bpb() === 4 ? "on" : ""}">4/4</button><button data-bpb="3" class="${bpb() === 3 ? "on" : ""}">3/4</button></div>
+          <div class="cal-hint">Beat 1 is off? Change where the solo starts (change solo → ⇤).</div>
+          <button class="cal-cta" id="so-gok"${rec.beat ? "" : " disabled"}>✓ The bars line up</button>`;
+        $("#so-chk").onclick = () => (playing ? stop() : go(rec.start, "#so-chk", "⏸ Stop"));
+        $("#so-tap").onclick = tap;
+        root.querySelectorAll("[data-x]").forEach((x) => (x.onclick = () => { if (rec.beat) { rec.beat *= +x.dataset.x; draw(); } }));
+        root.querySelectorAll("[data-bpb]").forEach((x) => (x.onclick = () => { rec.bpb = +x.dataset.bpb; draw(); }));
+        $("#so-gok").onclick = () => {
+          if (Math.abs((before || 0) - rec.beat) > 1e-6) rec.syncs = [];
+          if (rec.posBar == null) rec.posBar = rec.pos != null ? Math.max(0, Math.round((rec.pos - rec.start) / barLen())) : 0;
+          save(); stop(); a = rec.posBar; b = a + (rec.lastLen || 2); practice();
+        };
+      };
+      const tap = () => {
+        if (!playing) go(rec.start, "#so-chk", "⏸ Stop");
+        else {
+          taps.push(pl.time()); const d = taps.slice(1).map((t, i) => t - taps[i]).filter((x) => x > 0.15 && x < 2).slice(-12);
+          if (d.length >= 3) { const m = [...d].sort((x, y) => x - y)[d.length >> 1]; rec.beat = m; const el = $("#so-bpm"); if (el) el.textContent = `${Math.round(60 / m)} bpm · ${bpb()}/4`; $("#so-gok").disabled = false; }
+        }
+      };
+      grid.tap = tap;
+      draw();
+    };
+
+    // ---- 2. today's bars: loop / your turn, speed, from the top, click, crutches ----
+    const practice = () => {
+      stage = "practice"; head();
+      const keep = () => { rec.today = { date: today, a, b }; save(); };
+      const n = b - a, len = T(b) - T(a);
+      $("#so-ui").innerHTML = `<div class="cal-say">Bar${n > 1 ? "s" : ""} ${a + 1}${n > 1 ? `–${b}` : ""} <span class="so-len">${secs(T(a))} → ${secs(T(b))} · ${len.toFixed(1)} s</span></div>
+          <div class="so-row so-bars"><button id="so-prev"${a ? "" : " disabled"}>⇠ back</button><button id="so-less"${n > 1 ? "" : " disabled"}>− bar</button><button id="so-more">＋ bar</button><button id="so-next">next ⇢</button></div>
+          <div class="so-nudge"><span>bar ${a + 1}</span><button data-n="a,-0.03">◀</button><button data-n="a,0.03">▶</button><span>bar ${b + 1}</span><button data-n="b,-0.03">◀</button><button data-n="b,0.03">▶</button><button id="so-grid">beat…</button></div>
+          <button class="cal-cta so-play" id="so-play">${playing ? "⏸ Stop" : "▶ Play"}</button>
+          <div class="so-turn" id="so-turn" hidden>🎹 Your turn</div>
+          <div class="cal-hint" id="so-n">${loops ? `${loops} times through` : "space = play / stop"}</div>
+          <div class="so-row"><span>Mode</span>${[["loop", "🔁 Loop · play along"], ["answer", "↔ Your turn"]].map(([k, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}">${t}</button>`).join("")}</div>
+          <div class="so-row"><span>Speed %</span>${RATES.map((r) => `<button data-rate="${r}" class="${rate === r ? "on" : ""}">${Math.round(r * 100)}</button>`).join("")}</div>
+          <div class="so-row"><span>Play</span>${[["today", "These bars"], ["top", "From the top"]].map(([k, t]) => `<button data-range="${k}" class="${range === k ? "on" : ""}"${k === "top" && !a ? " disabled" : ""}>${t}</button>`).join("")}<button id="so-clk" class="${clickOn ? "on" : ""}">🥁 Click</button>${pl.lowpass ? `<button id="so-lh" class="${lhOn ? "on" : ""}">🎚 Left hand</button>` : ""}</div>
+          <div class="so-row"><span>Stuck?</span><button id="so-hum">🎤 What note is that?</button>${buf ? `<button id="so-guess">🎯 Guess the note here</button>` : ""}</div>
+          <div class="cal-hint so-crutch" id="so-crutch"></div>
+          <div class="cal-hint so-tips">Slow first, until every note sits; then up the speed. Copy where each note lands, how long it rings, how hard. Left hand: where the comping lands and how long each chord lasts, against the line. Then stop it and play the bars with no recording.</div>
+          <div class="jr-ctl"><button class="cal-cta" id="so-got">✓ Got these bars</button><button class="cal-cta ghost-cta" id="so-again">↻ Again tomorrow</button></div>
+          <div class="cal-hint">Got them = take them into two other keys; the next bars are tomorrow</div>
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>`;
+      const re = () => { const was = playing; stop(); keep(); practice(); if (was) play(); };
+      $("#jr-skip").onclick = () => finish("skip");
+      $("#so-prev").onclick = () => { const m = b - a; a = Math.max(0, a - m); b = a + m; re(); };
+      $("#so-next").onclick = () => { const m = b - a; a = b; b = a + m; re(); };
+      $("#so-more").onclick = () => { b++; re(); };
+      $("#so-less").onclick = () => { if (b - a > 1) b--; re(); };
+      root.querySelectorAll("[data-n]").forEach((x) => (x.onclick = () => { const [k, d] = x.dataset.n.split(","), bar = k === "a" ? a : b; setSync(bar, T(bar) + +d); re(); }));
+      $("#so-grid").onclick = () => grid();
+      $("#so-play").onclick = play;
+      root.querySelectorAll("[data-mode]").forEach((x) => (x.onclick = () => { mode = x.dataset.mode; re(); }));
+      root.querySelectorAll("[data-rate]").forEach((x) => (x.onclick = () => { rate = +x.dataset.rate; minRate = Math.min(minRate, rate); pl.setRate(rate); if (playing) used.add(`${mode}@${Math.round(rate * 100)}`); root.querySelectorAll("[data-rate]").forEach((y) => y.classList.toggle("on", y === x)); }));
+      root.querySelectorAll("[data-range]").forEach((x) => (x.onclick = () => { range = x.dataset.range; re(); }));
+      $("#so-clk").onclick = () => { clickOn = !clickOn; $("#so-clk").classList.toggle("on", clickOn); };
+      const lhb = $("#so-lh"); if (lhb) lhb.onclick = () => { lhOn = !lhOn; if (lhOn) lh = true; pl.lowpass.frequency.value = lhOn ? 650 : 20000; lhb.classList.toggle("on", lhOn); };
+      // the crutch: name a note, with its PP-MIDI tag
+      const tagBtns = (pcs) => pcs.map((pc) => `<button data-tag="${pc}">🎧 ${PC[pc]}</button>`).join(" ");
+      const wireTags = () => root.querySelectorAll("[data-tag]").forEach((x) => (x.onclick = async () => { try { await ctx.ensureSampleBank(); } catch (_) {} playMidi(60 + +x.dataset.tag, 1.2); await cueSample(+x.dataset.tag); }));
+      $("#so-hum").onclick = async () => {
+        stop(); const box = $("#so-crutch"); box.textContent = "🎤 Sing or hum the note you hear…";
+        const r = await captureSung(1800); if (over) return;
+        if (!r.ok) { box.textContent = r.reason === "no-mic" ? "No mic here." : "Didn't catch it — again, a bit louder."; return; }
+        const pc = pcOf(Math.round(r.midi)); box.innerHTML = `You sang <b>${PC[pc]}</b> ${tagBtns([pc])}`; wireTags(); root.querySelector("[data-tag]").click();
+      };
+      if (buf) $("#so-guess").onclick = () => {
+        const t = pl.time(); stop(); const g = noteGuess(buf, t + 0.03), box = $("#so-crutch");
+        if (!g.length) { box.textContent = "Nothing clear there — move a little and try again."; return; }
+        box.innerHTML = `At ${secs(t)}: probably <b>${PC[g[0].pc]}</b>${g[1] ? ` (or ${PC[g[1].pc]})` : ""} ${tagBtns(g.map((x) => x.pc))}`; wireTags();
+      };
+      $("#so-got").onclick = () => keys();
+      $("#so-again").onclick = () => finish("again");
+    };
+
+    // ---- 3. the same bars in two other keys (the week's key first), away from the recording ----
+    const KEY_HOPS = [6, 3, 9, 1];
+    const keys = () => {
+      stage = "keys"; stop();
+      const k = rec.key, kw = KW(), home = k && kw ? (k.minor ? kw.minorPc : kw.pc) : null;
+      const tg = k ? [...new Set([home, ...KEY_HOPS.map((h) => (k.pc + h) % 12)])].filter((x) => x != null && x !== k.pc).slice(0, 2) : null;
+      const row = (id, label, tag) => `<div class="so-key"><b>${label}</b>${tag != null ? `<button data-tag="${tag}">🎧 ${PC[tag]}'s tag</button>` : ""}<label><input type="checkbox" data-kd="${id}"> played it</label></div>`;
+      $("#so-ui").innerHTML = `<div class="cal-say">Now bar${b - a > 1 ? `s ${a + 1}–${b}` : ` ${a + 1}`} in other keys</div>
+          <div class="cal-hint">Away from the recording: hear it in your head in the new key first, then play it — same feel, same left hand. Stuck? The tag gives you the new home note.</div>
+          ${tg ? tg.map((pc) => row(pc, `${PC[pc]} ${k.minor ? "minor" : "major"}${pc === home ? " · key of the week" : ""}`, pc)).join("")
+            : `${row("m3", "Up a minor 3rd")}${row("tt", "A tritone away")}<div class="cal-hint">Set the solo's key to get named keys and their tags: <select id="so-kset" class="so-sel">${KEY_OPTS(null)}</select></div>`}
+          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="so-orig">▶ The original again</button></div>
+          <div class="jr-ctl"><button class="cal-cta" id="so-kdone">✓ Done</button><button class="cal-cta ghost-cta" id="so-kskip">Not today</button></div>`;
+      root.querySelectorAll("[data-tag]").forEach((x) => (x.onclick = async () => { try { await ctx.ensureSampleBank(); } catch (_) {} await cueSample(+x.dataset.tag); }));
+      const ks = $("#so-kset"); if (ks) ks.onchange = () => { rec.key = keyOf(ks.value); save(); head(); keys(); };
+      $("#so-orig").onclick = () => (playing ? stop() : go(T(a), "#so-orig", "⏸ Stop"));
+      const fin = (did) => { root.querySelectorAll("[data-kd]").forEach((x) => keysLog.push({ key: isNaN(+x.dataset.kd) ? x.dataset.kd : +x.dataset.kd, played: x.checked })); finish("got", did); };
+      $("#so-kdone").onclick = () => fin(true); $("#so-kskip").onclick = () => fin(false);
+    };
+
+    async function finish(how, keysDone = false) {
       if (over) return; quit(); savingUI();
-      const sec = Math.round(elapsed(c) / 1000), got = how === "got" && to != null;
+      const sec = Math.round(elapsed(c) / 1000), got = how === "got" && !!rec.beat;
       const next = { ...rec, today: null };
-      if (got) { next.pos = to; next.days = (rec.days || 0) + 1; }
-      else next.today = to != null ? { date: today, from, to } : null;
+      if (got) { next.posBar = b; next.lastLen = b - a; next.days = (rec.days || 0) + 1; }
+      else if (rec.beat) next.today = { date: today, a, b };
       try { await CLIPS.put(next); } catch (_) {}
       try { await logJournal("solo", { startedAt, activeSec: sec, targetSec: 600, solo: rec.name, source: rec.yt ? "youtube" : "file", ...(rec.yt ? { yt: rec.yt } : {}),
-        fromSec: Math.round(from * 100) / 100, toSec: to != null ? Math.round(to * 100) / 100 : null,
-        learnedSec: Math.round(((got ? to : rec.pos) - rec.start) * 10) / 10, got, loops, minRate, ways: [...used], lh,
+        bars: rec.beat ? [a + 1, b] : null, fromSec: rec.beat ? Math.round(T(a) * 100) / 100 : null, toSec: rec.beat ? Math.round(T(b) * 100) / 100 : null, bpm: rec.beat ? Math.round(60 / rec.beat) : null,
+        barsLearned: got ? b : rec.posBar || 0, got, loops, minRate, ways: [...used], lh, click: clickOn, keysDone, keys: keysLog,
         ...(how === "got" || how === "again" ? { completed: true, skipped: false, exited: false } : ended(how, sec >= 60)) }); } catch (_) {}
       return how === "exit" ? enter() : routineNext("solo");
     }
-    const onKey = (e) => { if (e.code === "Space" && !/INPUT|TEXTAREA/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); play(); } };
-    document.addEventListener("keydown", onKey, true);
-
-    const render = () => {
-      const learned = rec.pos - rec.start, chunk = to != null ? to - from : 0;
-      $("#so-ui").innerHTML = `${to == null ? `
-            <div class="cal-say">Find today's 1–2 bars</div>
-            <div class="cal-hint">It plays from where you left off (${secs(from)}). Tap <b>End here</b> on the downbeat after bar 2 — or after bar 1 if it's dense.</div>
-            <div class="jr-ctl"><button class="cal-cta" id="so-from">▶ From ${secs(from)}</button><button class="cal-cta" id="so-end">End here ⇥</button></div>
-            <div class="so-nudge"><span>start</span><button data-n="from,-0.1">−0.1 s</button><button data-n="from,0.1">+0.1 s</button></div>` : `
-            <div class="cal-say">${secs(from)} → ${secs(to)} <span class="so-len">(${chunk.toFixed(1)} s)</span></div>
-            <div class="so-nudge"><span>start</span><button data-n="from,-0.05">−</button><button data-n="from,0.05">+</button><span>end</span><button data-n="to,-0.05">−</button><button data-n="to,0.05">+</button><button id="so-re">re-mark</button></div>
-            <button class="cal-cta so-play" id="so-play">${playing ? "⏸ Stop" : "▶ Play"}</button>
-            <div class="so-turn" id="so-turn" hidden>🎹 Your turn</div>
-            <div class="cal-hint" id="so-n">${loops ? `${loops} times through` : "space = play / stop"}</div>
-            <div class="so-row"><span>Mode</span>${[["loop", "🔁 Loop · play along"], ["answer", "↔ Your turn"]].map(([k, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}">${t}</button>`).join("")}</div>
-            <div class="so-row"><span>Speed %</span>${RATES.map((r) => `<button data-rate="${r}" class="${rate === r ? "on" : ""}">${Math.round(r * 100)}</button>`).join("")}</div>
-            <div class="so-row"><span>Play</span>${[["today", "Today's bars"], ["top", "From the top"]].map(([k, t]) => `<button data-range="${k}" class="${range === k ? "on" : ""}"${k === "top" && learned < 0.5 ? " disabled" : ""}>${t}</button>`).join("")}${pl.lowpass ? `<button id="so-lh" class="${lhOn ? "on" : ""}">🎚 Left hand</button>` : ""}</div>
-            <div class="cal-hint so-tips">Slow first, until every note sits; then up the speed. Copy where each note lands, how long it rings, how hard. Left hand: hear where the comping lands, the length of each chord, against the line. Then stop it and play the bars with no recording.</div>
-            <div class="jr-ctl"><button class="cal-cta" id="so-got">✓ Got it</button><button class="cal-cta ghost-cta" id="so-again">↻ Again tomorrow</button></div>
-            <div class="cal-hint">Got it = the next bars tomorrow · Again = these same bars</div>`}
-          <div class="jr-ctl"><button class="cal-cta ghost-cta" id="jr-skip">⏭ Skip</button></div>`;
-      $("#jr-skip").onclick = () => finish("skip");
-      root.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => { const [k, d] = b.dataset.n.split(","); if (k === "from") from = Math.max(rec.start, Math.min((to ?? 1e9) - 0.3, from + +d)); else to = Math.max(from + 0.3, Math.min(pl.duration() || 1e9, to + +d)); keep(); render(); }));
-      if (to == null) {
-        $("#so-from").onclick = () => { pl.setRate(1); seek(from); pl.play().catch(() => {}); };
-        $("#so-end").onclick = () => { const t = pl.time(); if (pl.paused() || t < from + 0.3) return toast("Play it, then tap on the downbeat"); to = t; pl.pause(); keep(); render(); };
-        return;
-      }
-      $("#so-play").onclick = play;
-      $("#so-re").onclick = () => { stop(); to = null; keep(); render(); };
-      root.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => { mode = b.dataset.mode; if (playing) { stop(); play(); } render(); }));
-      root.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => { rate = +b.dataset.rate; minRate = Math.min(minRate, rate); pl.setRate(rate); if (playing) used.add(`${mode}@${Math.round(rate * 100)}`); render(); }));
-      root.querySelectorAll("[data-range]").forEach((b) => (b.onclick = () => { range = b.dataset.range; if (playing) { stop(); play(); } render(); }));
-      const lhb = $("#so-lh"); if (lhb) lhb.onclick = () => { lhOn = !lhOn; if (lhOn) lh = true; pl.lowpass.frequency.value = lhOn ? 650 : 20000; lhb.classList.toggle("on", lhOn); };
-      $("#so-got").onclick = () => finish("got"); $("#so-again").onclick = () => finish("again");
+    const onKey = (e) => {
+      if (e.code !== "Space" || /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || "")) return;
+      e.preventDefault(); if (stage === "grid") grid.tap(); else if (stage === "practice") play();
     };
-    render();
+    document.addEventListener("keydown", onKey, true);
+    if (rec.today && rec.today.date === today && rec.today.b != null) { a = rec.today.a; b = rec.today.b; }
+    else if (rec.beat) { a = rec.posBar || 0; b = a + (rec.lastLen || 2); }
+    if (!rec.beat) grid(); else practice();
     practiceTimer = setInterval(() => { const el = $("#jr-clock"); if (el) el.textContent = fmt(elapsed(c)); }, 1000);
   }
 
