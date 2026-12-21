@@ -516,3 +516,82 @@ export function mindForDay(tonic, dayIndex) {
   const n = MIND_PATTERNS.length;
   return [0, 1, 2, 3, 4, 5].map((i) => MIND_PATTERNS[(((dayIndex * 6 + i) % n) + n) % n]).map((p) => ({ ...p, keys: [tonic] }));
 }
+
+// 🗣️ Language: classic lines — stock vocabulary every jazz player quotes — as semitones
+// from the line's tonic, each with its beat (4/4; 8ths are swung on playback), where
+// the last note ends, and the bass roots under it. `mode` says what the tonic names:
+// a major key (ii–V–I and V–I lines), a minor key, or a blues. Simple → harder.
+export const LICKS = [
+  { id: "thelick", name: "The Lick", mode: "minor", about: "The most-quoted phrase in jazz. In minor: 1 2 ♭3 4, back to 2, then ♭7 up to 1.",
+    notes: [[0, 0], [2, 0.5], [3, 1], [5, 1.5], [2, 2], [-2, 3], [0, 3.5]], end: 6, bass: [[0, 0], [0, 4]] },
+  { id: "bebop", name: "Bebop scale home", mode: "major", about: "Over V → I: the bebop dominant scale from the root down to the 3rd, then around the tonic and home.",
+    notes: [[7, 0], [6, 0.5], [5, 1], [4, 1.5], [2, 2], [0, 2.5], [-1, 3], [2, 3.5], [0, 4]], end: 6.5, bass: [[7, 0], [0, 4]] },
+  { id: "seventhree", name: "7 to 3", mode: "major", about: "The textbook ii–V–I: up the ii arpeggio, its 7th falls to the 3rd of V, down the scale, and that 7th falls to the 3rd of I.",
+    notes: [[2, 0], [5, 0.5], [9, 1], [12, 1.5], [11, 2], [9, 2.5], [7, 3], [5, 3.5], [4, 4]], end: 6.5, bass: [[2, 0], [7, 2], [0, 4]] },
+  { id: "blues", name: "Blues run-down", mode: "blues", about: "Down the blues scale from the top: 1 ♭7 5 ♭5 4 ♭3 1.",
+    notes: [[12, 0], [10, 0.5], [7, 1], [6, 1.5], [5, 2], [3, 2.5], [0, 3]], end: 6, bass: [[0, 0], [0, 4]] },
+  { id: "enclosure", name: "Arpeggio and enclosure", mode: "major", about: "Over V → I: up the dominant arpeggio (1 3 5 ♭7), then circle the 3rd of I from above and below.",
+    notes: [[-5, 1], [-1, 1.5], [2, 2], [5, 2.5], [2, 3], [3, 3.5], [4, 4]], end: 6.5, bass: [[7, 0], [0, 4]] },
+  { id: "digital", name: "1-2-3-5", mode: "major", about: "Coltrane's four-note cell — 1 2 3 5 — on ii, then on V, landing on the tonic.",
+    notes: [[2, 0], [4, 0.5], [5, 1], [9, 1.5], [7, 2], [9, 2.5], [11, 3], [14, 3.5], [12, 4]], end: 6.5, bass: [[2, 0], [7, 2], [0, 4]] },
+  { id: "flatnine", name: "3 to ♭9", mode: "major", about: "Down the ii arpeggio, then from the 3rd of V up to its ♭9, which falls to the 5th of I.",
+    notes: [[9, 0], [5, 0.5], [2, 1], [0, 1.5], [-1, 2], [2, 2.5], [5, 3], [8, 3.5], [7, 4]], end: 6.5, bass: [[2, 0], [7, 2], [0, 4]] },
+];
+export const LANG_DAYS = 3, LINE_BEATS = 8;                          // three days per line; every line is two bars
+// The line in a key, placed in his singing range (he sings in octaves 2–3; centre ≈ F♯3):
+// notes {midi, beat, len (beats), off (an off-beat 8th)}, bass {midi, beat, len}, names.
+export function lineIn(lick, tonicPc, centre = 54) {
+  const s = lick.notes.map((n) => n[0]), mid = (Math.min(...s) + Math.max(...s)) / 2;
+  const tonic = [36, 48, 60].map((o) => o + tonicPc).reduce((a, b) => (Math.abs(b + mid - centre) < Math.abs(a + mid - centre) ? b : a));
+  const notes = lick.notes.map(([st, beat], i) => ({ midi: tonic + st, beat, len: (i + 1 < lick.notes.length ? lick.notes[i + 1][1] : lick.end) - beat, off: Math.abs((beat % 1) - 0.5) < 0.01 }));
+  const bass = lick.bass.map(([st, beat], i) => { const pc = (((tonicPc + st) % 12) + 12) % 12; return { midi: (pc <= 7 ? 36 : 24) + pc, pc, beat, len: (i + 1 < lick.bass.length ? lick.bass[i + 1][1] : LINE_BEATS) - beat }; });
+  return { tonicPc, tonic, notes, bass, beats: LINE_BEATS, end: lick.end, names: notes.map((n) => NAME[((n.midi % 12) + 12) % 12]) };
+}
+// Which line today, on which of its days, and in which keys — all from the journal, so
+// phone and laptop agree. A line stays three (completed) days, then the next one; the
+// set comes round again in new keys. Each day: one unannounced key to hear it in
+// (never the key of the week — that would be no mystery), then the keys to take it to
+// (the week's key first). The hops are tritones and minor 3rds: no easy neighbours.
+const KEY_HOP = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
+export function languagePlan(sessions, today, kw = null) {
+  const done = sessions.filter((s) => s.kind === "journal" && s.item === "language" && s.completed && s.lickId).sort((a, b) => a.startedAt - b.startedAt);
+  const last = done[done.length - 1] || null;
+  let index = 0, cycle = 0, day = 1;
+  if (last) {
+    index = Math.max(0, LICKS.findIndex((l) => l.id === last.lickId)); cycle = last.lickCycle || 0; day = last.lickDay || 1;
+    if (last.localDate !== today) { if (day >= LANG_DAYS) { day = 1; index++; if (index >= LICKS.length) { index = 0; cycle++; } } else day++; }
+  }
+  const lick = LICKS[index], seed = (index * 5 + cycle * 7) % 12, four = KEY_HOP.slice((day - 1) * 4, day * 4).map((k) => (k + seed) % 12);
+  const home = kw ? (lick.mode === "minor" ? kw.minorPc : kw.pc) : null;
+  const mystery = four[0] === home ? four[1] : four[0];
+  const keys = [...new Set([...(home != null ? [home] : []), ...four])].filter((k) => k !== mystery);
+  // keys this line has already been in (earlier days): the cold recall is read against them
+  const known = [...new Set(done.filter((s) => s.lickId === lick.id && s.localDate !== today).flatMap((s) => [s.mysteryPc, ...(s.keyPcs || [])]))].filter((k) => k != null);
+  return { lick, index, cycle, day, mystery, keys, home, known };
+}
+// A sung line → its notes: runs of pitch frames [ms, midi] that hold within ±0.7 of a
+// semitone for ≥ 90 ms (scoops and glides between notes fall away).
+const medianOf = (a) => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+export function sungNotes(frames) {
+  const out = []; let cur = null;
+  const close = () => { if (cur && cur.t1 - cur.t0 >= 90 && cur.v.length >= 3) out.push({ t0: cur.t0, t1: cur.t1, midi: Math.round(medianOf(cur.v) * 100) / 100 }); cur = null; };
+  for (const [t, m] of frames) {
+    if (cur && (t - cur.t1 > 150 || Math.abs(m - medianOf(cur.v)) > 0.7)) close();
+    if (!cur) cur = { t0: t, t1: t, v: [] };
+    cur.v.push(m); cur.t1 = t;
+  }
+  close();
+  return out;
+}
+// Where a sung line landed, against the line it should be (midis). Two separate things:
+//   keyCents   — the FIRST note vs the line's first note, octave-free (−600…600 ¢): the
+//                absolute placement, i.e. the key it was sung in (`semis` = whole keys off);
+//   shapeCents — (last − first) vs the line's own (last − first): the relative shape.
+const octFree = (x) => ((((x % 12) + 18) % 12) - 6);
+export function lineSung(frames, midis) {
+  const segs = sungNotes(frames);
+  if (!segs.length) return null;
+  const first = segs[0], last = segs[segs.length - 1], keyCents = Math.round(octFree(first.midi - midis[0]) * 100);
+  return { n: segs.length, firstMidi: first.midi, lastMidi: last.midi, keyCents, semis: Math.round(keyCents / 100),
+    shapeCents: segs.length > 1 ? Math.round(octFree(last.midi - first.midi - (midis[midis.length - 1] - midis[0])) * 100) : null };
+}

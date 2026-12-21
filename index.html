@@ -386,6 +386,51 @@
     #calibrate .vc-slot.on { background: #7c3aed; color: #fff; border-color: #7c3aed; }
     #calibrate .vc-slot.ok { background: rgba(16,185,129,0.15); color: #047857; border-color: var(--good); }
     #calibrate .vc-slot.bad { background: rgba(239,68,68,0.12); color: var(--bad); border-color: var(--bad); }
+    /* Language: a dark room, a voice, an orb. Everything else gets out of the way. */
+    #calibrate .lang { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; padding: max(0.9rem, env(safe-area-inset-top)) 1.1rem max(1.1rem, env(safe-area-inset-bottom)); color: #e8ecff; text-align: center; overflow: hidden;
+      background: radial-gradient(120% 70% at 50% 38%, #1b2350 0%, #0b0f24 55%, #05060f 100%); animation: fadeIn 0.6s ease; }
+    #calibrate .lg-top { width: 100%; max-width: 520px; display: flex; align-items: center; gap: 0.8rem; }
+    #calibrate .lg-top button { background: none; border: 0; color: #e8ecff; opacity: 0.45; font-size: 1.05rem; padding: 0.4rem 0.5rem; cursor: pointer; border-radius: 10px; }
+    #calibrate .lg-top button:hover { opacity: 0.9; background: rgba(255,255,255,0.06); }
+    #calibrate .lg-steps { flex: 1; display: flex; gap: 5px; }
+    #calibrate .lg-steps i { flex: 1; height: 3px; border-radius: 3px; background: rgba(255,255,255,0.13); transition: background 0.5s, box-shadow 0.5s; }
+    #calibrate .lg-steps i.done { background: rgba(140,200,255,0.5); }
+    #calibrate .lg-steps i.on { background: #9fe3ff; box-shadow: 0 0 10px #6fd3ff; }
+    #calibrate .lg-phase { margin-top: 0.9rem; font-size: 0.68rem; letter-spacing: 0.34em; text-transform: uppercase; opacity: 0.4; }
+    #calibrate .lg-orb-wrap { flex: 1; min-height: 150px; display: flex; align-items: center; justify-content: center; width: 100%; background: radial-gradient(closest-side, rgba(110,150,255,0.13), rgba(110,150,255,0) 72%); }
+    #calibrate .lg-orb { --lv: 0; --c: 120,170,255; position: relative; width: min(38vw, 150px); aspect-ratio: 1; border-radius: 50%; transition: transform 0.12s ease-out, opacity 0.5s, filter 0.5s;
+      background: radial-gradient(circle at 38% 32%, rgba(255,255,255,0.95) 0%, rgba(var(--c),0.85) 28%, rgba(var(--c),0.25) 62%, rgba(var(--c),0) 72%);
+      box-shadow: 0 0 44px rgba(var(--c),0.5); animation: lgBreathe 5.5s ease-in-out infinite; opacity: 0.55; }
+    #calibrate .lg-orb::before, #calibrate .lg-orb::after { content: ""; position: absolute; inset: -6%; border-radius: 50%; border: 1px solid rgba(var(--c),0.5); opacity: 0; }
+    #calibrate .lg-orb[data-s="speak"] { --c: 150,225,255; opacity: 0.95; animation: lgSpeak 1.05s ease-in-out infinite; }
+    #calibrate .lg-orb[data-s="play"] { --c: 130,160,255; opacity: 1; animation: none; }
+    #calibrate .lg-orb[data-s="inner"] { --c: 176,136,255; opacity: 0.5; filter: blur(1.5px); animation: lgBreathe 4.4s ease-in-out infinite; }
+    #calibrate .lg-orb[data-s="inner"]::before { animation: lgRing 4.4s ease-in infinite; }
+    #calibrate .lg-orb[data-s="listen"] { --c: 255,170,120; opacity: 1; animation: none; transform: scale(calc(0.92 + var(--lv) * 0.4)); }
+    #calibrate .lg-orb[data-s="listen"]::before { animation: lgRing 2s ease-out infinite; }
+    #calibrate .lg-orb[data-s="listen"]::after { animation: lgRing 2s ease-out 1s infinite; }
+    #calibrate .lg-orb.hit { transform: scale(1.13); }
+    #calibrate .lang.paused .lg-orb { animation-play-state: paused; opacity: 0.25; }
+    @keyframes lgBreathe { 0%, 100% { transform: scale(0.94); } 50% { transform: scale(1.05); } }
+    @keyframes lgSpeak { 0%, 100% { transform: scale(0.98); } 30% { transform: scale(1.07); } 60% { transform: scale(1.01); } 80% { transform: scale(1.05); } }
+    @keyframes lgRing { 0% { transform: scale(0.9); opacity: 0.55; } 100% { transform: scale(1.75); opacity: 0; } }
+    #calibrate .lg-cap { min-height: 3.4rem; max-width: 420px; font-size: 1.32rem; font-weight: 300; line-height: 1.3; letter-spacing: 0.01em; }
+    #calibrate .lg-sub { min-height: 1.3rem; margin-top: 0.3rem; font-size: 0.8rem; letter-spacing: 0.06em; opacity: 0.45; }
+    #calibrate .lg-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.45rem; width: 100%; max-width: 420px; margin-top: 0.9rem; }
+    #calibrate .lg-grid[hidden] { display: none; }
+    #calibrate .lg-grid button { padding: 0.75rem 0; border-radius: 12px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #e8ecff; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    #calibrate .lg-grid button:hover { background: rgba(255,255,255,0.12); }
+    #calibrate .lg-grid button.picked { background: #9fe3ff; color: #0b0f24; border-color: #9fe3ff; }
+    #calibrate .lg-kb { position: relative; width: 100%; max-width: 520px; height: 78px; margin-top: 1.9rem; opacity: 0.9; }
+    #calibrate .lg-kb i { position: absolute; top: 0; display: block; border-radius: 0 0 4px 4px; transition: background 0.45s, box-shadow 0.45s; }
+    #calibrate .lg-kb i.w { width: calc(100% / 21 - 2px); margin-left: 1px; height: 100%; background: rgba(255,255,255,0.08); }
+    #calibrate .lg-kb i.b { width: calc(100% / 21 * 0.58); height: 58%; transform: translateX(-50%); background: #05060f; border: 1px solid rgba(255,255,255,0.1); border-top: 0; z-index: 1; }
+    #calibrate .lg-kb i.on { background: rgba(120,190,255,0.42); }
+    #calibrate .lg-kb i.now { transition: none; background: #b8ecff; box-shadow: 0 0 16px #7fd6ff, 0 0 40px rgba(127,214,255,0.5); }
+    #calibrate .lg-kb i.now::after { content: attr(data-n); position: absolute; left: 50%; top: -1.35rem; transform: translateX(-50%); font-style: normal; font-size: 0.8rem; font-weight: 700; color: #b8ecff; white-space: nowrap; }
+    #calibrate .lg-sum { margin: 1rem 0 0.4rem; text-align: left; }
+    #calibrate .lg-sum > div { flex-direction: column; gap: 0.15rem; }
+    #calibrate .lg-sum > div span { white-space: normal; font-size: 0.8rem; }
     #calibrate .mind-key { font-size: 0.95rem; margin: 0.6rem 0 0.2rem; text-align: center; }
     #calibrate .mind-key span { opacity: 0.6; }
     #calibrate .mind-notes { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin: 0.8rem 0 1rem; }

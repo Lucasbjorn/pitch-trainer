@@ -201,6 +201,8 @@ export function setupCalibrate(ctx) {
       await sleep(Math.min(3500, ((buf && buf.duration) || 1) * 1000) + 120);
     } catch (_) {}
   }
+  // A note's PP-MIDI tag quietly under the note itself (fire and go).
+  function tagSoft(pc, db = -14, stopAfter = null) { try { const b = ctx.getBank && ctx.getBank(); if (b) b.play(PITCH_NAMES[pcOf(pc)], { volume: db, stopAfter }); } catch (_) {} }
   // A song tag through a granular player, optionally shifted by `cents` (Tag at home?).
   // EVERY version — home ones too — goes through the same grains at the same speed,
   // so the grain texture and the tempo can't give a shifted tag away.
@@ -261,6 +263,27 @@ export function setupCalibrate(ctx) {
     hz.sort((a, b) => a - b);
     const med = hz[hz.length >> 1], midi = 69 + 12 * Math.log2(med / 440);
     return { ok: true, hz: Math.round(med * 10) / 10, midi: Math.round(midi * 100) / 100, frames: hz.length };
+  }
+  // A sung LINE rather than one note: the pitch track [ms, midi] from your first sound
+  // until you go quiet (`quietMs`), giving up if nothing starts within `onsetMs`; with
+  // both 0 it simply runs `maxMs` (singing in time). While `hold()` is true (a hint is
+  // sounding) it hears nothing and the wait starts over. PD.lineSung reads the track.
+  async function captureLine({ maxMs, onsetMs = 0, quietMs = 900, minHz = 70, alive = () => true, hold = null, onLevel } = {}) {
+    const m = await ensureMic(); if (!m) return { ok: false, reason: "no-mic", frames: [] };
+    const frames = []; let t0 = performance.now(), lastAt = 0;
+    while (!abort && alive()) {
+      if (hold && hold()) { frames.length = 0; t0 = performance.now(); lastAt = 0; await new Promise((r) => setTimeout(r, 60)); continue; }
+      const t = performance.now() - t0, started = frames.length >= 6;
+      if (t > maxMs || (!started && onsetMs && t > onsetMs) || (started && quietMs && t - lastAt > quietMs)) break;
+      if (!started && quietMs && frames.length && t - lastAt > 400) frames.length = 0;      // a blip, not singing
+      m.an.getFloatTimeDomainData(m.buf);
+      let rms = 0; for (let i = 0; i < m.buf.length; i++) rms += m.buf[i] * m.buf[i]; rms = Math.sqrt(rms / m.buf.length);
+      const [p, clarity] = m.det.findPitch(m.buf, m.sr);
+      if (clarity > 0.88 && p > minHz && p < 1100 && rms > 0.008) { frames.push([Math.round(t), 69 + 12 * Math.log2(p / 440)]); lastAt = t; }
+      if (onLevel) onLevel(Math.min(1, rms * 12));
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return { ok: frames.length >= 6, reason: frames.length >= 6 ? null : "no-pitch", frames };
   }
   async function prepAudio(needMic) {
     if (needMic && singOn() && !micCtx) { try { micCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {} }  // inside the tap
@@ -1866,6 +1889,7 @@ export function setupCalibrate(ctx) {
   ];
   const MODULES = {
     findc: { icon: "🔍", title: "Find the C", sub: "ear · 12 questions", ear: "findc", start: () => startEarModule("findc", "findc") },
+    language: { icon: "🗣️", title: "Language", sub: "a classic line by ear, through the keys · ~7 min", sessions: true, field: "lick", start: () => startLanguage() },
     wholetone: { icon: "⚪", title: "Whole-tone families", sub: "listen + sing back · ~5 min", start: () => startWholeTone() },
     intervals: { icon: "↕️", title: "Sing intervals", sub: "ear · 12 questions", ear: "isng", start: () => startEarModule("intervals", "isng") },
     mind: { icon: "🧘", title: "Practice in your mind", sub: "imagine, sing, then hear it · 5 min", start: () => startMind() },
@@ -1884,7 +1908,7 @@ export function setupCalibrate(ctx) {
     drums: { icon: "🥁", title: "Drums", sub: "metronome + big beats · 20 min", start: () => startDrums() },
     misc: { icon: "🧩", title: "Misc practice", sub: "your pick, your time · optional", optional: true, field: "task", start: () => startMisc() },
   };
-  const DEFAULT_ORDER = ["findc", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
+  const DEFAULT_ORDER = ["findc", "language", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
   function routineCfg() {
     let c = null; try { c = JSON.parse(localStorage.getItem("pt.routine.cfg")); } catch (_) {}
     const order = (c && Array.isArray(c.order) ? c.order : []).filter((k) => MODULES[k]);
@@ -2221,7 +2245,6 @@ export function setupCalibrate(ctx) {
     const startedAt = Date.now(), c = clockState();
     let over = false, loops = 0, phrases = 0, gen = 0;
     wakeOn();
-    const tag = (pc) => { try { const b = ctx.getBank && ctx.getBank(); if (b) b.play(PITCH_NAMES[pc], { volume: -14 }); } catch (_) {} };
     const finish = async (how) => {
       if (over) return; over = true; abort = true; flushWaits(); endPractice(); abort = false;
       await logJournal("wholetone", { startedAt, activeSec: Math.round(elapsed(c) / 1000), targetSec: 300, fam, family: WT_NAME[fam], listenLoops: loops, phrases,
@@ -2243,7 +2266,7 @@ export function setupCalibrate(ctx) {
     const lit = (pc) => root.querySelectorAll(".mind-notes span").forEach((s) => s.classList.toggle("on", +s.dataset.pc === pc));
     // play a list of midis slowly, lighting each name, tag quietly alongside
     const play = async (ms, step = 1300, my = gen) => {
-      for (const m of ms) { if (over || my !== gen) return; lit(pcOf(m)); playMidi(m, 1.4); tag(pcOf(m)); await sleep(step); }
+      for (const m of ms) { if (over || my !== gen) return; lit(pcOf(m)); playMidi(m, 1.4); tagSoft(m); await sleep(step); }
       lit(-1);
     };
     const scale = () => { const up = [...pcs.map((p) => 48 + p), 60 + fam]; return [...up, ...up.slice(0, -1).reverse()]; };
@@ -2347,6 +2370,343 @@ export function setupCalibrate(ctx) {
       }));
     };
     show();
+  }
+
+  // ===========================================================================
+  // 🗣️ LANGUAGE (Dec 20) — one classic line, taken in by ear with eyes closed, then
+  // carried through the keys. A voice leads, you sing; the only taps are two answers.
+  //
+  // Why this order. His data (Nov–Dec): relative singing is accurate (sung intervals
+  // 75 %, −9 ¢), absolute placement is not (imagined notes land within ±50 ¢ 45 % of the
+  // time, typically ~60 ¢ flat); he sings in octaves 2–3. So the line's SHAPE and where
+  // it LANDS are read separately, and every new key is attempted before it is heard:
+  //   Arrive  eyes closed, a keyboard in mind. From day 2: "sing it — any key" first,
+  //           which logs the key the line comes back in (absolute memory for it).
+  //   Absorb  hear it → replay it inside → hear it again → over its bass. The key is
+  //           not announced (and is never the key of the week).
+  //   Echo    sing it back; the line again to hold yours against.
+  //   Name    first note + key — the two taps — then the answer, with the note's tag.
+  //   See     slowly, every note with its PP-MIDI tag, its key lit on the keyboard.
+  //   Keys    a spoken key name and nothing else → sing it there. The tag comes only
+  //           as a correction (then once more); then the slow tagged pass and the line
+  //           over its bass. A cleanser before each key, so the last key is no
+  //           reference (his relative pitch would otherwise do the work).
+  //   Bass    the bass calls (its tag alongside), you answer in time, it answers back.
+  // Three days per line (PD.languagePlan). Real recordings aren't used: the line is
+  // played on the piano, swung.
+  // ===========================================================================
+  // A calm voice (Web Speech). It can't hang the flow: a line ends on a timer at the
+  // latest, and flushWaits() ends it too. Keys are spoken as one sentence ("Now E-flat
+  // minor."); only a bare A goes alone ("A."), so no engine reads it as the word "a".
+  const SAY_NOTE = ["C", "D-flat", "D", "E-flat", "E", "F", "F-sharp", "G", "A-flat", "A", "B-flat", "B"];
+  const noVoice = () => !!window.__calNoVoice || !("speechSynthesis" in window);
+  let voiceSel = null;
+  function voiceOf() {
+    if (voiceSel) return voiceSel;
+    try {
+      const vs = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+      // the richest voice the device has: an installed Premium/Enhanced one, else the usual good defaults
+      voiceSel = vs.find((v) => /^en-US/i.test(v.lang.replace("_", "-")) && /premium|enhanced/i.test(v.name)) || vs.find((v) => /premium|enhanced/i.test(v.name))
+        || ["Samantha", "Ava", "Allison", "Karen", "Daniel", "Google US English", "Google UK English Female"].map((n) => vs.find((v) => v.name.startsWith(n))).find(Boolean) || vs.find((v) => v.default) || vs[0] || null;
+    } catch (_) {}
+    return voiceSel;
+  }
+  // Call inside a tap: browsers only let a page speak after one.
+  function voicePrime() { if (noVoice()) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.getVoices(); } catch (_) {} }
+  function speak(text) {
+    if (abort) return Promise.resolve();
+    const est = 450 + text.length * 68;
+    if (noVoice()) return sleep(window.__calNoVoice ? 20 : est);      // no voice here: the caption carries it
+    return new Promise((res) => {
+      let fin = false;
+      const end = () => { if (fin) return; fin = true; clearTimeout(t); pending.delete(end); res(); };
+      const t = setTimeout(end, est * 1.8 + 1500);
+      pending.add(end);
+      try {
+        const u = new SpeechSynthesisUtterance(text), v = voiceOf();
+        if (v) u.voice = v; u.lang = (v && v.lang) || "en-US"; u.rate = 0.9; u.pitch = 0.95; u.onend = end; u.onerror = end;
+        speak.keep = u;                                              // Chrome drops the end event if the utterance is collected
+        speechSynthesis.speak(u);
+      } catch (_) { end(); }
+    });
+  }
+  // A breath of band-passed noise sweeping up ("yes"). Unpitched, so never a reference.
+  function airy(f0, f1, dur = 0.35, vol = 0.12) {
+    try {
+      const ac = Tone.getContext().rawContext, n = Math.round(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+      const src = ac.createBufferSource(), bp = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime + 0.02;
+      bp.type = "bandpass"; bp.Q.value = 0.9; bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.buffer = b; src.connect(bp); bp.connect(g); g.connect(ac.destination); src.start(t);
+    } catch (_) {}
+  }
+
+  async function startLanguage() {
+    abort = false; clearTimers(); run = null;
+    const plan = PD.languagePlan((await D.allData()).sessions, D.localDate(Date.now()), KW()), L = plan.lick, again = plan.known.length > 0;
+    root.innerHTML = `<div class="cal-stage jr">
+        <div class="cal-top"><button class="cal-x" id="es-x">✕</button><div style="flex:1"></div></div>
+        <div class="cal-kicker">🗣️ Language · line ${plan.index + 1} of ${PD.LICKS.length} · day ${plan.day} of ${PD.LANG_DAYS}</div>
+        <div class="cal-big">🎧</div>
+        <div class="cal-title2">${again ? L.name : "A new line"}</div>
+        <div class="cal-say">${again ? "It starts from memory today, then goes to new keys." : "You'll learn it by ear, then take it through the keys."}</div>
+        <div class="cal-hint">About 7 minutes, mostly eyes closed. A voice leads and you sing. Headphones on, so the mic hears only you. Stuck in a new key? Tap the screen (or press space) for the first note's tag.</div>
+        <button class="cal-cta" id="lg-go">▶ Begin</button>
+        <button class="cal-cta ghost-cta" id="es-skip">⏭ Skip today</button>
+      </div>`;
+    $("#es-x").onclick = () => enter(); $("#es-skip").onclick = () => skipStep("language");
+    $("#lg-go").onclick = async () => {
+      $("#lg-go").disabled = true;
+      voicePrime();                                                  // the voice, the audio and the mic all unlock inside this tap
+      if (!micCtx) { try { micCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {} }
+      try { await Tone.start(); } catch (_) {}
+      try { await ctx.ensurePiano(); } catch (_) {}
+      try { await ctx.ensureSampleBank(); } catch (_) {}
+      runLanguage(plan, !!(await ensureMic()));
+    };
+  }
+
+  async function runLanguage(plan, hasMic) {
+    const L = plan.lick, startedAt = Date.now(), c = clockState(), spd = +window.__calLangSpeed || 1;     // spd: tests run it fast
+    const BEAT = 60 / 92 / spd, SWING = 0.14, STOP = {}, WHITE = [0, 2, 4, 5, 7, 9, 11];
+    const STEPS = [["arrive", "Arrive"], ["absorb", "Absorb"], ["echo", "Echo"], ["name", "Name"], ["see", "See"], ["keys", "Keys"], ["bass", "Bass"]];
+    const log = { recall: null, echo: null, named: null, keys: [], bass: [] };
+    let over = false, tok = 0, paused = false, vis = [], stopAsk = null, ticks = null, w = 0, cut = false, help = null;
+    const clock = () => Tone.getContext().rawContext.currentTime;      // the audio clock itself (Tone.now() runs a lookahead in front of it)
+    const kb = Array.from({ length: 36 }, (_, i) => 36 + i).map((m) => { const wh = WHITE.includes(m % 12), x = ((w / 21) * 100).toFixed(2); if (wh) w++; return `<i class="${wh ? "w" : "b"}" data-m="${m}" style="left:${x}%"></i>`; }).join("");
+    root.innerHTML = `<div class="lang">
+        <div class="lg-top"><button id="lg-x" aria-label="Close">✕</button><div class="lg-steps">${STEPS.map(([k]) => `<i data-k="${k}"></i>`).join("")}</div><span><button id="lg-pause" aria-label="Pause">⏸</button><button id="lg-skip" aria-label="Skip this part">⏭</button></span></div>
+        <div class="lg-phase" id="lg-phase"></div>
+        <div class="lg-orb-wrap"><div class="lg-orb" id="lg-orb" data-s="idle"></div></div>
+        <div class="lg-cap" id="lg-cap"></div><div class="lg-sub" id="lg-sub">${hasMic ? "" : "no mic — sing or imagine; nothing is scored"}</div>
+        <div class="lg-grid" id="lg-grid" hidden>${PC.map((n, i) => `<button data-v="${i}">${n}</button>`).join("")}</div>
+        <div class="lg-kb" id="lg-kb">${kb}</div>
+      </div>`;
+    const orb = (s) => { const o = $("#lg-orb"); if (o) o.dataset.s = s; };
+    const cap = (t, sub = "") => { const a = $("#lg-cap"), b = $("#lg-sub"); if (a) a.textContent = t; if (b) b.textContent = sub; };
+    const later = (sec, fn) => vis.push(setTimeout(fn, sec * 1000));
+    const pulse = () => { const o = $("#lg-orb"); if (!o) return; o.classList.add("hit"); later(0.13, () => o.classList.remove("hit")); };
+    const light = (m) => { root.querySelectorAll(".lg-kb .now").forEach((k) => k.classList.remove("now")); const k = root.querySelector(`.lg-kb [data-m="${m}"]`); if (k) { k.classList.add("on", "now"); k.dataset.n = PC[pcOf(m)]; } };
+    const dark = () => root.querySelectorAll(".lg-kb i").forEach((k) => { k.classList.remove("on", "now"); delete k.dataset.n; });
+    const tickOut = () => { if (!ticks) { const ac = Tone.getContext().rawContext; ticks = ac.createGain(); ticks.gain.value = 0.3; ticks.connect(ac.destination); } return ticks; };
+    // ⏭ / ✕: unwind whatever the current part is waiting on.
+    const halt = () => { tok++; cut = true; vis.forEach(clearTimeout); vis = []; try { speechSynthesis.cancel(); } catch (_) {} try { ctx.getPiano().releaseAll(); } catch (_) {} if (stopAsk) stopAsk(); if (ticks) { try { ticks.disconnect(); } catch (_) {} ticks = null; } help = null; flushWaits(); dark(); const g = $("#lg-grid"); if (g) g.hidden = true; };
+    // One pass of the line on the audio clock from t0 (swung 8ths, the off-beats leaning
+    // in), its bass roots (doubled an octave up so small speakers carry them), soft
+    // ticks on 2 and 4, and — in the bass round — the first root's tag alongside it.
+    const sw = (b) => b + (Math.abs((b % 1) - 0.5) < 0.01 ? SWING : 0);
+    function sched(p, v, t0, { line = true, bass = false, tick = false, lights = false, tagBass = false } = {}) {
+      const dt = t0 - clock();
+      if (line) v.notes.forEach((n, i) => {
+        const nx = v.notes[i + 1], len = (nx ? sw(nx.beat) : n.beat + n.len) - sw(n.beat);          // legato: until the next note starts
+        try { p.triggerAttackRelease(midiName(n.midi), Math.max(0.12, len * BEAT * 0.98), t0 + sw(n.beat) * BEAT, n.off ? 0.8 : 0.66); } catch (_) {}
+        later(dt + sw(n.beat) * BEAT, () => { pulse(); if (lights) light(n.midi); });
+      });
+      if (bass) v.bass.forEach((b, i) => {
+        try { p.triggerAttackRelease(midiName(b.midi), b.len * BEAT, t0 + b.beat * BEAT, 0.85); p.triggerAttackRelease(midiName(b.midi + 12), b.len * BEAT, t0 + b.beat * BEAT, 0.3); } catch (_) {}
+        if (tagBass && i === 0) later(dt + b.beat * BEAT, () => tagSoft(b.pc, -9));
+      });
+      if (tick) [1, 3, 5, 7].forEach((b) => metVoice(Tone.getContext().rawContext, tickOut(), t0 + b * BEAT, false, "click"));
+    }
+    // What a part of the session can do. Every wait ends in gate(): pause holds it
+    // there, and after ⏭ / ✕ it throws, which unwinds the part cleanly.
+    const H = (k) => {
+      const ok = () => !over && k === tok;
+      const gate = async () => { while (paused && ok()) await new Promise((r) => setTimeout(r, 120)); if (!ok()) throw STOP; };
+      const wait = async (sec) => { await sleep(Math.max(0, sec) * 1000); await gate(); };          // musical time (already scaled)
+      const rest = (sec) => wait(sec / spd);
+      const say = async (text, shown = text) => { orb("speak"); cap(shown); await speak(text); await gate(); orb("idle"); };
+      const sayPitch = async (pc, lead, { mode = true, shown } = {}) => {
+        const tail = mode ? ` ${L.mode}` : "";
+        orb("speak"); cap(shown || `${lead} ${PC[pc]}${tail}`.trim());
+        if (pc === 9) { if (lead) await speak(lead); await speak("A."); if (mode) await speak(L.mode); }
+        else await speak(`${lead} ${SAY_NOTE[pc]}${tail}.`.trim());
+        await gate(); orb("idle");
+      };
+      const play = async (v, o) => { orb("play"); const p = await piano(); sched(p, v, Tone.now() + 0.08, o); await wait(0.08 + v.beats * BEAT); dark(); orb("idle"); };
+      // Slow motion: each note with its PP-MIDI tag under it, its key lighting up.
+      const slow = async (v) => { orb("play"); for (const n of v.notes) { light(n.midi); pulse(); playMidi(n.midi, 1.4); tagSoft(n.midi, -13, 1.25); await rest(1.3); } await rest(0.5); dark(); orb("idle"); };
+      const anchor = async (m) => { orb("play"); light(m); pulse(); const t = performance.now(); playMidi(m, 1.6); await cueSample(m); await wait(1.5 / spd - (performance.now() - t) / 1000); dark(); orb("idle"); };
+      const cleanse = async () => { orb("inner"); cap(""); await cleanser(); await gate(); };
+      // Your turn. The mic follows the line from your first sound until you stop (or
+      // for a fixed window, in time). No mic: the same quiet, to sing or imagine in.
+      const hear = async (v, { waitSec = 10, fixedSec = 0, hint = false } = {}) => {
+        orb("listen");
+        let r = null, asked = 0, deaf = 0;
+        if (hint) help = () => { asked++; deaf = performance.now() + 3200; tagSoft(v.notes[0].midi, -5, 3); pulse(); };   // tap / space: the first note's tag
+        if (!hasMic) { await wait(fixedSec || v.end * BEAT * 1.4 + 2 / spd); if (asked) await rest(4); }
+        else {
+          const got = await captureLine({ maxMs: (fixedSec || waitSec / spd + v.beats * BEAT * 2.5) * 1000, onsetMs: fixedSec ? 0 : (waitSec / spd) * 1000, quietMs: fixedSec ? 0 : 900, minHz: 80, alive: ok, hold: () => performance.now() < deaf,     // deaf while the tag sounds, then the wait starts over
+            onLevel: (lv) => { const o = $("#lg-orb"); if (o) o.style.setProperty("--lv", lv.toFixed(2)); } });
+          await gate();
+          r = got.ok ? PD.lineSung(got.frames, v.notes.map((n) => n.midi)) : null;
+        }
+        help = null; orb("idle");
+        if (r && asked) r.hint = true;
+        return r;
+      };
+      const ask12 = async () => {
+        const g = $("#lg-grid"); g.hidden = false; g.querySelectorAll("button").forEach((b) => b.classList.remove("picked"));
+        const v = await new Promise((res, rej) => { stopAsk = () => rej(STOP); g.querySelectorAll("button").forEach((b) => (b.onclick = () => res(+b.dataset.v))); });
+        stopAsk = null;
+        g.querySelectorAll("button").forEach((b) => { b.onclick = null; b.classList.toggle("picked", +b.dataset.v === v); });
+        await rest(0.35);
+        return v;
+      };
+      return { wait, rest, say, sayPitch, play, slow, anchor, cleanse, hear, ask12 };
+    };
+
+    const v0 = PD.lineIn(L, plan.mystery), firstPc = pcOf(v0.notes[0].midi), lineSec = v0.end * BEAT;
+    const good = (r) => !!r && Math.abs(r.keyCents) <= 50, yes = () => airy(900, 4200);
+    const got = (rec, r) => { if (r) Object.assign(rec, { cents: r.keyCents, shapeCents: r.shapeCents, n: r.n }, r.hint ? { hint: true } : {}); };
+    const PHASES = {
+      arrive: async (h) => {
+        await h.rest(0.6);
+        await h.say("Close your eyes. Picture a keyboard in front of you.");
+        await h.rest(2.2);
+        if (!plan.known.length) return;
+        await h.say("First, from memory. Find the line in your head.");
+        orb("inner"); await h.rest(6);
+        await h.say("Sing it. Any key.");
+        const r = await h.hear(PD.lineIn(L, 0), { waitSec: 9 });       // read against C, so `semis` is the key it came back in
+        if (!r) { log.recall = { sung: false }; return; }
+        const pc = ((r.semis % 12) + 12) % 12;
+        log.recall = { sung: true, tonicPc: pc, cents: r.keyCents - r.semis * 100, shapeCents: r.shapeCents, n: r.n, known: plan.known.includes(pc) };
+        await h.sayPitch(pc, "That was in");
+      },
+      absorb: async (h) => {
+        await h.say(plan.known.length ? "Now listen. A new key." : "Listen.");
+        await h.play(v0);
+        await h.say("Hear it again, inside.");
+        orb("inner"); await h.wait(lineSec * 1.1);
+        if (!plan.known.length) {                                      // a new line gets one more pass and one more silence
+          await h.play(v0);
+          orb("inner"); cap(""); await h.wait(lineSec);
+        }
+        await h.say("Once more, over the bass.");
+        await h.play(v0, { bass: true });
+      },
+      echo: async (h) => {
+        await h.say("Sing it back.");
+        const r = await h.hear(v0);
+        log.echo = { sung: !!r }; got(log.echo, r);
+        if (good(r)) yes();
+        await h.rest(0.3);
+        await h.play(v0);                                              // the line again, to hold yours against
+        if (!r || good(r)) return;
+        await h.say("Once more. Match where it sits.");
+        const r2 = await h.hear(v0); log.echo.retry = r2 ? r2.keyCents : null;
+        if (good(r2)) yes();
+        await h.play(v0);
+      },
+      name: async (h) => {
+        await h.say("Open your eyes. Which note does it start on?");
+        const a = await h.ask12();
+        await h.say(L.mode === "major" ? "And the key?" : L.mode === "minor" ? "And which minor key?" : "And which key is this blues in?");
+        const b = await h.ask12();
+        log.named = { firstPc, firstResp: a, firstOk: a === firstPc, keyPc: plan.mystery, keyResp: b, keyOk: b === plan.mystery };
+        $("#lg-grid").hidden = true;
+        await h.sayPitch(firstPc, "It starts on", { mode: false, shown: `It starts on ${PC[firstPc]} ${a === firstPc ? "✓" : `— you said ${PC[a]}`}` });
+        await h.anchor(v0.notes[0].midi);
+        await h.sayPitch(plan.mystery, "In", { shown: `In ${PC[plan.mystery]} ${L.mode} ${b === plan.mystery ? "✓" : `— you said ${PC[b]}`}` });
+      },
+      see: async (h) => {
+        await h.say("Watch it slowly. Each note with its tag.");
+        await h.slow(v0);
+        await h.say("Now close your eyes. Play it in your mind. See the keys.");
+        orb("inner"); await h.wait(lineSec * 1.2);
+        await h.play(v0, { lights: true });
+      },
+      keys: async (h) => {
+        for (const [i, pc] of plan.keys.entries()) {
+          const v = PD.lineIn(L, pc), rec = { pc, cents: null }, title = `${PC[pc]} ${L.mode}`;
+          log.keys.push(rec);
+          await h.cleanse();
+          if (i === 0) await h.say(plan.known.length ? "Same shape, new keys. Tap if you need the tag." : "Same shape, new key. See it, hear it, then sing. If you need the tag, tap.");
+          await h.sayPitch(pc, i ? "Now" : "");
+          let r = await h.hear(v, { waitSec: 12, hint: true });
+          got(rec, r);
+          if (r && !good(r)) {                                          // the tag only now, as the correction
+            if (Math.abs(r.keyCents) <= 150) await h.say(`Close. A little ${r.keyCents < 0 ? "low" : "high"}.`);
+            else await h.sayPitch((pc + r.semis + 12) % 12, "That landed in");
+            await h.say("It starts here."); await h.anchor(v.notes[0].midi);
+            await h.say("Again.");
+            r = await h.hear(v, { waitSec: 9, hint: true }); rec.retry = r ? r.keyCents : null;
+          }
+          if (good(r)) yes();
+          await h.rest(0.4);
+          cap(title, "each note with its tag"); await h.slow(v);
+          cap(title, "sing along"); await h.play(v, { bass: true, lights: true });
+        }
+      },
+      bass: async (h) => {
+        await h.say("Last part. The bass calls. You answer with the line.");
+        const p = await piano(), two = v0.beats * BEAT;
+        let t0 = Tone.now() + 0.1;
+        [0, 1, 2, 3].forEach((b) => metVoice(Tone.getContext().rawContext, tickOut(), t0 + b * BEAT, b === 0, "click"));   // one bar in
+        t0 += 4 * BEAT;
+        for (const pc of shuffle([plan.mystery, ...plan.keys])) {       // three passes per key, in time: call · you · together
+          const v = PD.lineIn(L, pc), rec = { pc, cents: null };
+          log.bass.push(rec); $(".lang").dataset.key = pc;
+          if (t0 < Tone.now() + 0.05) t0 = Tone.now() + 0.1;            // back from a pause
+          sched(p, v, t0, { line: false, bass: true, tick: true, tagBass: true });
+          sched(p, v, t0 + two, { line: false, bass: true, tick: true });
+          sched(p, v, t0 + 2 * two, { bass: true, tick: true, lights: true });
+          orb("play"); cap("The bass calls", "listen");
+          await h.wait(t0 + two - 0.1 - clock());
+          cap("You", "the line, over the bass");
+          got(rec, await h.hear(v, { fixedSec: two }));
+          orb("play"); cap("Together", "sing along");
+          await h.wait(t0 + 3 * two - clock());
+          dark(); t0 += 3 * two;
+        }
+        await h.rest(0.5);
+        await h.say(plan.day >= PD.LANG_DAYS ? "That line is yours now." : "That's today's line. Next time, it starts from memory.");
+      },
+    };
+
+    const onKey = (e) => { if (e.code !== "Space") return; e.preventDefault(); if (e.type === "keydown" && !e.repeat && help) help(); };
+    document.addEventListener("keydown", onKey, true); document.addEventListener("keyup", onKey, true);
+    $(".lg-orb-wrap").onclick = () => { if (help) help(); };
+    $("#lg-x").onclick = () => { over = true; halt(); };
+    $("#lg-skip").onclick = () => halt();
+    $("#lg-pause").onclick = () => {
+      paused = !paused; $("#lg-pause").textContent = paused ? "▶" : "⏸"; $(".lang").classList.toggle("paused", paused);
+      if (paused) { c.acc = elapsed(c); c.running = false; } else { c.since = Date.now(); c.running = true; }
+    };
+    wakeOn();
+    for (const [k, label] of STEPS) {
+      if (over) break;
+      if (cut) { cut = false; await new Promise((r) => setTimeout(r, 220)); if (over) break; }   // let a cancelled sentence clear before the next one
+      const my = ++tok;
+      root.querySelectorAll(".lg-steps i").forEach((el, i) => { const j = STEPS.findIndex((s) => s[0] === k); el.className = i < j ? "done" : i === j ? "on" : ""; });
+      $("#lg-phase").textContent = label;
+      try { await PHASES[k](H(my)); } catch (e) { if (e !== STOP) console.error(e); }
+    }
+    const exited = over;
+    over = true; halt(); stopMic(); wakeOff(); document.removeEventListener("keydown", onKey, true); document.removeEventListener("keyup", onKey, true);
+    const scored = [...log.keys, ...log.bass].filter((x) => x.cents != null);
+    await logJournal("language", { startedAt, activeSec: Math.round(elapsed(c) / 1000), targetSec: 420, lick: L.name, lickId: L.id, lickCycle: plan.cycle, lickDay: plan.day, lickMode: L.mode, mysteryPc: plan.mystery,
+      keyPcs: log.keys.map((x) => x.pc), mic: hasMic, recall: log.recall, echo: log.echo, named: log.named, through: log.keys, bassRound: log.bass,
+      n: scored.length || undefined, k: scored.filter((x) => !x.hint && Math.abs(x.cents) <= 50).length, completed: !exited, exited });
+    if (exited) return enter();
+    const mark = (x) => (x == null ? "–" : Math.abs(x) <= 50 ? "✓" : `${x > 0 ? "+" : "−"}${Math.abs(x)}¢`), tagged = (x) => (x.hint ? " (tag)" : "");
+    const row = (a, b) => `<div><b>${a}</b><span>${b}</span></div>`;
+    root.innerHTML = `<div class="cal-stage cal-finish">
+        <div class="cal-big">🗣️</div>
+        <div class="cal-title2">${L.name}</div>
+        <div class="cal-say">${L.about}</div>
+        <div class="es-lib lg-sum">
+          ${log.recall && log.recall.sung ? row("From memory", `it came back in ${PC[log.recall.tonicPc]} ${L.mode}${log.recall.known ? " — a key you've had it in" : ""}`) : ""}
+          ${row("Heard in", `${PC[plan.mystery]} ${L.mode}${log.named ? ` · first note ${log.named.firstOk ? "✓" : `✗ (${PC[log.named.firstResp]})`} · key ${log.named.keyOk ? "✓" : `✗ (${PC[log.named.keyResp]})`}` : ""}`)}
+          ${log.keys.length ? row("Through the keys", log.keys.map((x) => (hasMic ? `${PC[x.pc]} ${mark(x.cents)}${tagged(x)}${x.retry !== undefined ? ` → ${mark(x.retry)}` : ""}` : PC[x.pc])).join(" · ")) : ""}
+          ${log.bass.some((x) => x.cents != null) ? row("Answering the bass", log.bass.map((x) => `${PC[x.pc]} ${mark(x.cents)}`).join(" · ")) : ""}
+        </div>
+        <div class="cal-hint">${hasMic ? "✓ = your first note landed within a quarter-tone of the key; a number = how far off it started." : "No mic this time, so nothing was scored."} Day ${plan.day} of ${PD.LANG_DAYS} — ${plan.day < PD.LANG_DAYS ? "next time it starts from memory." : "a new line next time."}</div>
+        <button class="cal-cta" id="lg-next">▶ Next</button>
+      </div>`;
+    $("#lg-next").onclick = () => routineNext("language");
   }
 
   // Libraries of things practised over several sessions (songs, jazz tunes, misc
