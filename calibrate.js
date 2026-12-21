@@ -18,6 +18,7 @@ import { PitchDetector } from "https://esm.sh/pitchy@4";
 import * as D from "./calibrate-data.js";
 import * as PD from "./practice-data.js";
 import { calUpload, calDownload, calCloudStatus, signInGoogle } from "./social.js";
+import { openWriting } from "./writing.js";
 
 export function setupCalibrate(ctx) {
   const { Tone, PITCH_NAMES } = ctx;
@@ -1889,6 +1890,7 @@ export function setupCalibrate(ctx) {
   ];
   const MODULES = {
     findc: { icon: "🔍", title: "Find the C", sub: "ear · 12 questions", ear: "findc", start: () => startEarModule("findc", "findc") },
+    etude: { icon: "📖", title: "Open Studio etude", sub: "one etude until it's clean · 15 min", sessions: true, field: "etude", start: () => startEtude() },
     solo: { icon: "📼", title: "Solo, bar by bar", sub: "1–2 bars a day by ear · loop, slow down · 10 min", sessions: true, field: "solo", start: () => startSolo() },
     language: { icon: "🗣️", title: "Language", sub: "a classic line by ear, through the keys · ~7 min", sessions: true, field: "lick", start: () => startLanguage() },
     wholetone: { icon: "⚪", title: "Whole-tone families", sub: "listen + sing back · ~5 min", start: () => startWholeTone() },
@@ -1909,7 +1911,7 @@ export function setupCalibrate(ctx) {
     drums: { icon: "🥁", title: "Drums", sub: "metronome + big beats · 20 min", start: () => startDrums() },
     misc: { icon: "🧩", title: "Misc practice", sub: "your pick, your time · optional", optional: true, field: "task", start: () => startMisc() },
   };
-  const DEFAULT_ORDER = ["findc", "language", "solo", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
+  const DEFAULT_ORDER = ["findc", "language", "solo", "etude", "wholetone", "intervals", "mind", "drone", "warmup", "timekeep", "scales", "chorale", "earsong", "jazztune", "transcribe", "evans", "compose", "revisit", "workbook", "drums", "misc"];
   // Dec 21 check-in: these were never opened Nov 13 → Dec 20, so they start switched off (once; ⚙︎ Edit turns them back on).
   const PRUNE_1 = ["timekeep", "drums", "evans", "compose", "revisit", "workbook", "earsong", "transcribe"];
   function routineCfg() {
@@ -3271,6 +3273,11 @@ export function setupCalibrate(ctx) {
   const startCompose = () => startPicker({ item: "compose", field: "piece", icon: "🖋️", title: "Write a tune", say: "A blues, a contrafact, anything. Name it (a working title is fine).",
     placeholder: KW() ? `e.g. Blues in ${KW().tonic}` : "e.g. Blues in F", ideas: ["Blues", "Rhythm changes contrafact", "Ballad", "Waltz", "Pop song"], ideaFill: true, libLabel: "Keep writing", goal: "of ~2–3", masterable: true, minutes: 20,
     keyTip: "write it in this key", notePh: "Notes (optional) — form, idea, what's next" });
+  // 📖 Open Studio etude (Dec 21): one of his Open Studio piano etudes, kept in a library until mastered.
+  const startEtude = () => startPicker({ item: "etude", field: "etude", icon: "📖", title: "Open Studio etude",
+    say: `An etude from your <a href="https://www.openstudiojazz.com/" target="_blank" rel="noopener">Open Studio</a> courses. Name it — course and etude — or carry on with one below.`,
+    placeholder: "e.g. course · etude name", libLabel: "Keep going", goal: "until it's clean at tempo", masterable: true, minutes: 15,
+    keyTip: "once it's solid, take a phrase of it into this key", notePh: "Notes (optional) — bars, tempo, what's hard" });
   // 🔁 Revisit something old: a childhood classical piece, an old transcription into a new key…
   const startRevisit = () => startPicker({ item: "revisit", field: "piece", icon: "🔁", title: "Revisit something old", say: "Relearn something you used to play, or take an old transcription to a new key.",
     placeholder: "e.g. Bach Invention 8 · my Kelly transcription", ideas: ["Classical piece I played as a kid", "Old transcription → new key", "A song I learned by ear"], ideaFill: true, libLabel: "Before", minutes: 30,
@@ -3604,6 +3611,9 @@ export function setupCalibrate(ctx) {
               <div class="hub-card cal-dcard wip-ph" style="background:#f3f4f6"><span class="hub-emoji">🏷️</span><div class="hub-card-top"><div class="hub-card-title">Tag families</div><div class="hub-card-sub">Placeholder · 4 tags per note (cut from songs you name) for instant recognition, later mixed into other games. Tell Claude the songs.</div></div></div></div></details>
             <details class="more-drills"><summary>More drills (${tucked.length})</summary><div class="hub-cards">${tucked.map(card2).join("")}</div></details>`; })()}
 
+        <div class="cal-sec">Writing</div>
+        <button class="cal-cta ghost-cta wr-hub" id="hub-writing">✍️ Writing<span>your songs, ideas and the album</span></button>
+
         <div class="cal-sec">You</div>
         <button class="cal-cta ghost-cta" id="hub-model">📊 Your ear model & data</button>
         <button class="cal-cta ghost-cta" id="hub-journal">📓 Practice journal</button>
@@ -3620,6 +3630,7 @@ export function setupCalibrate(ctx) {
     root.querySelectorAll("[data-skip]").forEach((b) => (b.onclick = async () => { await logJournal(b.dataset.skip, { skipped: true, completed: false }); enter({ skipSync: true }); }));
     const rtn = $("#rt-next"); if (rtn) rtn.onclick = () => (rnx || MISC()).start();
     $("#hub-journal").onclick = () => renderJournal();
+    $("#hub-writing").onclick = () => { clearTimers(); openWriting(root, () => enter({ skipSync: true }), toast); };
     $("#hub-model").onclick = () => renderInsights();
     root.querySelectorAll("[data-drill]").forEach((b) => (b.onclick = () => startDrill(b.dataset.drill)));
     $("#cal-sing").onchange = (e) => { try { localStorage.setItem("pt.cal.sing", e.target.checked ? "1" : "0"); } catch (_) {} };

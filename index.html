@@ -431,6 +431,66 @@
     #calibrate .lg-sum { margin: 1rem 0 0.4rem; text-align: left; }
     #calibrate .lg-sum > div { flex-direction: column; gap: 0.15rem; }
     #calibrate .lg-sum > div span { white-space: normal; font-size: 0.8rem; }
+    /* ✍️ Writing */
+    #calibrate .wr-hub { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
+    #calibrate .wr-hub span { font-size: 0.75rem; font-weight: 500; opacity: 0.6; }
+    #calibrate .wr { text-align: left; }
+    #calibrate .wr .cal-top, #calibrate .wr .jr-ctl, #calibrate .wr .cal-hint { text-align: center; }
+    #calibrate .wr input, #calibrate .wr textarea, #calibrate .wr select { box-sizing: border-box; width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 12px; padding: 0.55rem 0.7rem; font: inherit; font-size: 0.92rem; }
+    #calibrate .wr textarea { min-height: 4.2rem; resize: vertical; }
+    #calibrate .wr .wr-notes { min-height: 8rem; }
+    #calibrate .wr-album { background: linear-gradient(160deg, #1e1b4b, #312e81 60%, #4c1d95); color: #eef; border-radius: 18px; padding: 1rem 1rem 0.8rem; margin: 0.6rem 0 1rem; }
+    #calibrate .wr-album .wr-al-name { background: transparent; border: 0; color: #fff; font-size: 1.45rem; font-weight: 800; padding: 0; }
+    #calibrate .wr-album .wr-sub, #calibrate .wr-album .wr-h { color: #c7c9ff; }
+    #calibrate .wr-sub { font-size: 0.8rem; opacity: 0.8; margin: 0.15rem 0 0.4rem; }
+    #calibrate .wr-h { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0.9rem 0 0.35rem; display: flex; align-items: center; justify-content: space-between; }
+    #calibrate .wr-todo label { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; font-size: 0.92rem; }
+    #calibrate .wr-todo label input { width: auto; }
+    #calibrate .wr-todo label.done span { text-decoration: line-through; opacity: 0.55; }
+    #calibrate .wr-todo label span { flex: 1; }
+    #calibrate .wr-todo label button, #calibrate .wr-tracks button { background: none; border: 0; color: inherit; opacity: 0.6; cursor: pointer; font-size: 0.85rem; }
+    #calibrate .wr-todo form { display: flex; gap: 0.4rem; margin-top: 0.3rem; }
+    #calibrate .wr-album .wr-todo form input { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.2); color: #fff; }
+    #calibrate .wr-todo form button { border: 0; border-radius: 10px; background: #a78bfa; color: #1e1b4b; font-weight: 800; padding: 0 0.9rem; cursor: pointer; }
+    #calibrate .wr-tracks { margin: 0; }
+    #calibrate .wr-tracks li { display: flex; align-items: center; gap: 0.4rem; padding: 0.15rem 0; }
+    #calibrate .wr-tracks .wr-open { flex: 1; text-align: left; opacity: 1; font-size: 0.95rem; font-weight: 600; }
+    #calibrate .wr-tracks { list-style: none; padding-left: 0; }
+    #calibrate .wr-tracks .wr-n { opacity: 0.6; font-size: 0.85rem; min-width: 1.2rem; }
+    #calibrate .wr-st { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding: 0.1rem 0.45rem; border-radius: 999px; background: rgba(139,92,246,0.15); color: #7c3aed; }
+    #calibrate .wr-album .wr-st { background: rgba(255,255,255,0.15); color: #fff; }
+    #calibrate .wr-st.st-done { background: rgba(22,163,74,0.15); color: #16a34a; }
+    #calibrate .wr-tabs { display: flex; gap: 0.4rem; margin: 1rem 0 0.6rem; }
+    #calibrate .wr-tabs button, #calibrate .wr-seg button { flex: 1; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 0.45rem; font: inherit; font-size: 0.9rem; cursor: pointer; }
+    #calibrate .wr-tabs button.on, #calibrate .wr-seg button.on { background: #8b5cf6; border-color: #8b5cf6; color: #fff; }
+    #calibrate .wr-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    #calibrate .wr-card { text-align: left; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0.7rem 0.8rem; cursor: pointer; font: inherit; color: var(--text); }
+    #calibrate .wr-card b { font-size: 1.02rem; margin-right: auto; }
+    #calibrate .wr-card i { flex-basis: 100%; font-style: normal; font-size: 0.84rem; color: var(--muted); }
+    #calibrate .wr-card em { flex-basis: 100%; font-style: normal; font-size: 0.75rem; color: var(--muted); }
+    #calibrate .wr-title { font-size: 1.6rem !important; font-weight: 800; border: 0 !important; background: transparent !important; padding: 0.3rem 0 !important; }
+    #calibrate .wr-meta { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    #calibrate .wr-seg { display: flex; gap: 0.3rem; flex: 1 1 100%; }
+    #calibrate .wr-meta select { flex: 1; width: auto; }
+    #calibrate .wr-chk { display: flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; white-space: nowrap; }
+    #calibrate .wr-chk input { width: auto; }
+    #calibrate .wr-3 { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 0.5rem; margin-top: 0.8rem; }
+    #calibrate .wr-3 label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); display: flex; flex-direction: column; gap: 0.25rem; }
+    #calibrate .wr-sec { position: relative; display: grid; grid-template-columns: 1.4fr 0.7fr 0.8fr 1fr; gap: 0.35rem; background: var(--card); border: 1px solid var(--line); border-left: 4px solid #8b5cf6; border-radius: 12px; padding: 0.5rem 1.9rem 0.5rem 0.5rem; margin-bottom: 0.45rem; }
+    #calibrate .wr-sec textarea { grid-column: 1 / -1; min-height: 2.6rem; }
+    #calibrate .wr-sec input, #calibrate .wr-sec textarea { padding: 0.4rem 0.5rem; font-size: 0.85rem; }
+    #calibrate .wr-sec button { position: absolute; top: 0.45rem; right: 0.4rem; background: none; border: 0; color: var(--muted); cursor: pointer; }
+    #calibrate .wr-add { display: block; text-align: center; border: 1px dashed var(--line); background: none; border-radius: 12px; padding: 0.5rem; color: var(--muted); font: inherit; font-size: 0.88rem; cursor: pointer; width: 100%; box-sizing: border-box; }
+    #calibrate .wr-mic { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 0.25rem 0.7rem; font-size: 0.8rem; letter-spacing: 0; text-transform: none; cursor: pointer; }
+    #calibrate .wr-mic.on, #calibrate .wr #w-rec.rec { background: #dc2626; border-color: #dc2626; color: #fff; }
+    #calibrate .wr-file { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.5rem; margin-bottom: 0.45rem; }
+    #calibrate .wr-file-h { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.35rem; }
+    #calibrate .wr-file-h input { border: 0 !important; padding: 0.15rem 0.2rem !important; font-weight: 600; background: transparent !important; }
+    #calibrate .wr-file-h span { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
+    #calibrate .wr-file-h button { background: none; border: 0; cursor: pointer; }
+    #calibrate .wr-file audio { width: 100%; }
+    #calibrate .wr-file img { width: 100%; border-radius: 8px; display: block; }
+    #calibrate .wr-link { font-size: 0.9rem; }
     /* Solo, bar by bar */
     #calibrate .so .so-play { display: block; margin: 0.8rem auto 0.3rem; min-width: 220px; font-size: 1.25rem; padding: 0.9rem 1.6rem; }
     #calibrate .so .so-len { opacity: 0.55; font-size: 0.85em; }
